@@ -5379,7 +5379,246 @@ function MetaAhorro({ cfg, setCfg, filas, onProgramar }) {
   );
 }
 
-function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos }) {
+// ---------- Hoy: moverse entre sueldos ----------
+// Nombre corto del período para los botones ‹ oct / dic ›
+const cortoSueldo = (mk) => MESN[+(DIA_CORTE ? sumaMes(mk, -1) : mk).slice(5, 7) - 1];
+const nombreSueldoMay = (mk) => { const t = nombreSueldo(mk); return t.charAt(0).toUpperCase() + t.slice(1); };
+const COLORES_MEDIO = ["#C8102E", "#B0721A", "#1E2A5A", "#2E7D8C", "#7A5BA6", "#4E8A3E", "#8C5A3C"];
+const DIAS_CORTOS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const diaYFecha = (iso) => `${DIAS_CORTOS[new Date(iso + "T12:00:00").getDay()]} ${+iso.slice(8, 10)}/${+iso.slice(5, 7)}`;
+
+function NavSueldo({ mk, diaCobro, antes, despues, estado, onCambiar, onLista }) {
+  const { ini, fin } = rangoDelPeriodo(mk, diaCobro);
+  const boton = (dest, txt, label) => (dest ? (
+    <button onClick={() => onCambiar(dest)} aria-label={label}
+      style={{ minHeight: 44, minWidth: 58, padding: "0 12px", borderRadius: 22, background: "rgba(255,255,255,.12)",
+               color: "#EAF0EC", fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap" }}>{txt}</button>
+  ) : <span style={{ minWidth: 58 }} />);
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+      {boton(antes, `‹ ${antes ? cortoSueldo(antes) : ""}`, antes ? `Ver el ${nombreSueldo(antes)}` : "")}
+      <button onClick={onLista} aria-label="Elegir sueldo"
+        style={{ flex: 1, minWidth: 0, minHeight: 44, textAlign: "center", color: "#EAF0EC" }}>
+        <div style={{ fontSize: 16.5, fontWeight: 650 }}>{nombreSueldoMay(mk)} <span style={{ fontSize: 11, opacity: 0.7 }}>▼</span></div>
+        <div style={{ fontSize: 12.5, color: "rgba(234,240,236,.72)", marginTop: 1 }}>
+          {ddmm(ini)} → {ddmm(fin)}{estado ? ` · ${estado}` : ""}
+        </div>
+      </button>
+      {boton(despues, `${despues ? cortoSueldo(despues) : ""} ›`, despues ? `Ver el ${nombreSueldo(despues)}` : "")}
+    </div>
+  );
+}
+
+// Un sueldo que no es el de hoy: los que vienen dicen con cuánto llegás; los que pasaron, cuánto sobró
+function ResumenSueldo({ f, nav, cerrado, inicio, diaCobro }) {
+  const suave = "rgba(234,240,236,.68)";
+  const { fin } = rangoDelPeriodo(f.mk, diaCobro);
+  const chip = { fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" };
+  return (
+    <div className="cima sube" style={{ padding: "16px 16px 18px" }}>
+      {nav}
+      {cerrado ? (
+        <>
+          <div style={{ fontSize: 13, color: suave, marginTop: 16 }}>Salió en ese sueldo</div>
+          <div className="plata hero" style={{ color: "#FFFFFF", marginTop: 2 }}>{plata(f.egresos)}</div>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
+            <span className="num" style={chip}>Entró {corta(f.ingresos)}</span>
+          </div>
+          <div style={{ fontSize: 12, color: suave, marginTop: 9, lineHeight: 1.5 }}>
+            Ya pasó. Es según lo que tenés cargado: lo que no anotaste no figura.</div>
+        </>
+      ) : (
+        <>
+          <div style={{ fontSize: 13, color: suave, marginTop: 16 }}>Llegás al {ddmm(fin)} con</div>
+          <div className="plata hero" style={{ color: f.saldo < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>{plata(f.saldo)}</div>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
+            <span className="num" style={chip}>Arrancás con {corta(inicio)}</span>
+            <span className="num" style={chip}>Entra {corta(f.ingresos)}</span>
+            <span className="num" style={chip}>Sale {corta(f.egresos)}</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Cómo sale la plata de un sueldo: efectivo/débito y cada tarjeta, con su vencimiento
+function ComoSale({ f, medios, mesAct, onVerGastos }) {
+  const [abierto, setAbierto] = useState(null);
+  if (!f) return null;
+  const hoy = hoyISO();
+  const gasto = (x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda;
+  const itemsDe = (id) => f.items.filter((x) => gasto(x) && (x.mv.medio || "efectivo") === id && (id !== "efectivo" || !x.soloDeuda))
+    .sort((a, b) => b.monto - a.monto);
+  const filas = [];
+  const efItems = itemsDe("efectivo");
+  const efvo = f.porMedio.efectivo || 0;
+  if (efvo > 0) {
+    const fijos = efItems.filter((x) => x.mv.recurrente).reduce((a, x) => a + x.monto, 0);
+    const pasas = f.netos.filter((n) => n.neto < 0).reduce((a, n) => a - n.neto, 0);
+    const partes = [fijos > 0 ? `fijos ${corta(fijos)}` : "", efvo - fijos - pasas > 1 ? `otros ${corta(efvo - fijos - pasas)}` : "",
+                    pasas > 0 ? `a personas ${corta(pasas)}` : ""].filter(Boolean);
+    filas.push({ id: "efectivo", nombre: "Efectivo y débito", sub: partes.join(" · ") || "de tu cuenta", monto: efvo,
+                 color: T.verde, signo: true, items: efItems,
+                 extra: f.netos.filter((n) => n.neto < 0).map((n) => ({ det: "Le pasás a " + n.persona, monto: -n.neto })) });
+  }
+  medios.filter((m) => m.id !== "efectivo").forEach((m, i) => {
+    const monto = f.porMedio[m.id] || 0;
+    if (monto <= 0) return;
+    const cs = ciclosDe(m);
+    const c = cs.find((x) => x.vto && periodoDe(x.vto) === f.mk);
+    const pagada = c && f.mk === mesAct && c.vto < hoy;
+    const sub = c ? `${pagada ? "venció" : "vence"} ${diaYFecha(c.vto)}${c.cierre ? ` · ${c.cierre <= hoy ? "cerró" : "cierra"} ${+c.cierre.slice(8, 10)}/${+c.cierre.slice(5, 7)}` : ""}${c.estimado ? " · fecha estimada" : ""}`
+      : "sin fecha cargada";
+    filas.push({ id: m.id, nombre: m.nombre || m.corto, sub, monto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
+                 items: itemsDe(m.id), pagada, vto: c ? c.vto : "9" });
+  });
+  if (!filas.length) return null;
+  const [ef, ...tarj] = filas[0].id === "efectivo" ? filas : [null, ...filas];
+  tarj.sort((a, b) => (a.vto < b.vto ? -1 : 1));
+  const orden = ef ? [ef, ...tarj] : tarj;
+  const total = orden.reduce((a, x) => a + x.monto, 0);
+  return (
+    <div className="card" style={{ padding: "13px 15px 6px", marginTop: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+        <span style={{ fontSize: 15, fontWeight: 650 }}>Cómo sale la plata {f.mk === mesAct ? "este sueldo" : "ese sueldo"}</span>
+        <span className="num" style={{ fontSize: 13, color: T.suave }}>{corta(total)}</span>
+      </div>
+      {orden.map((r, k) => {
+        const open = abierto === r.id;
+        return (
+          <div key={r.id} style={{ borderTop: k ? `1px solid ${T.linea}` : "none", marginTop: k ? 0 : 6 }}>
+            <button onClick={() => setAbierto(open ? null : r.id)} aria-expanded={open}
+              style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 0", textAlign: "left" }}>
+              <span aria-hidden="true" style={{ width: 34, height: 24, borderRadius: 5, background: r.color, flex: "none",
+                display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 13, fontWeight: 700 }}>
+                {r.signo ? "$" : ""}
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.nombre}</span>
+                <span style={{ display: "block", fontSize: 12, color: T.suave, marginTop: 1 }}>{r.sub}</span>
+              </span>
+              <span style={{ textAlign: "right" }}>
+                <span className="num" style={{ display: "block", fontSize: 14.5, fontWeight: 650,
+                  color: r.pagada ? T.suave : T.tinta, textDecoration: r.pagada ? "line-through" : "none" }}>{plata(r.monto)}</span>
+                {r.pagada && <span style={{ display: "block", fontSize: 11, color: T.verde }}>pagada</span>}
+              </span>
+            </button>
+            {open && (
+              <div style={{ padding: "0 0 10px 44px" }}>
+                {[...r.items.map((x) => ({ det: x.mv.detalle + (x.cuota ? ` · ${x.cuota}` : ""), monto: x.monto, est: x.estimado })),
+                  ...(r.extra || [])].slice(0, 40).map((x, i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5, padding: "3px 0" }}>
+                    <span style={{ color: T.suave, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {x.det}{x.est ? " (estimado)" : ""}</span>
+                    <span className="num" style={{ flex: "none" }}>{plata(x.monto)}</span>
+                  </div>
+                ))}
+                {r.items.length > 40 && <div style={{ fontSize: 12, color: T.tenue, paddingTop: 3 }}>y {r.items.length - 40} más</div>}
+                {r.id === "efectivo" && onVerGastos && f.mk === mesAct && (
+                  <button onClick={onVerGastos} style={{ fontSize: 12.5, color: T.ambar, fontWeight: 600, padding: "8px 0 2px" }}>
+                    Ver lo que anotaste ›</button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Con cuánto llegás a cada uno de los próximos sueldos
+function ProximosSueldos({ filas, verMk, mesAct, onElegir }) {
+  const fs = filas.slice(0, 6);
+  if (fs.length < 2) return null;
+  const max = Math.max(...fs.map((x) => Math.abs(x.saldo)), 1);
+  const peor = fs.reduce((a, b) => (b.saldo < a.saldo ? b : a));
+  const nota = peor.saldo < 0
+    ? { txt: `En el ${nombreSueldo(peor.mk)} te vas abajo de cero: llegás con ${corta(peor.saldo)}.`, bg: T.rojoBg, c: T.rojo }
+    : peor.mk !== fs[0].mk
+      ? { txt: `El ${nombreSueldo(peor.mk)} es el más justo: llegás con ${corta(peor.saldo)}.`, bg: T.ambarBg, c: "#7A5200" }
+      : null;
+  return (
+    <div className="card" style={{ padding: "13px 15px 14px", marginTop: 12 }}>
+      <div style={{ fontSize: 15, fontWeight: 650 }}>Con cuánto llegás a cada sueldo</div>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${fs.length}, minmax(0, 1fr))`, gap: 7, alignItems: "end",
+                    height: 104, marginTop: 10 }}>
+        {fs.map((x) => {
+          const h = Math.max(6, Math.round((Math.abs(x.saldo) / max) * 70));
+          const color = x.saldo < 0 ? T.rojo : x.mk === peor.mk && nota ? "#E0A93A" : x.mk === mesAct ? T.verde : "#8FC9AE";
+          return (
+            <button key={x.mk} onClick={() => onElegir(x.mk)} aria-label={`${nombreSueldo(x.mk)}: llegás con ${plata(x.saldo)}`}
+              style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", gap: 4, height: "100%" }}>
+              <span className="num" style={{ fontSize: 11.5, fontWeight: 650, color: x.saldo < 0 ? T.rojo : T.tinta, whiteSpace: "nowrap" }}>{corta(x.saldo)}</span>
+              <span style={{ width: "100%", height: h, borderRadius: 6, background: color,
+                             outline: x.mk === verMk ? `2px solid ${T.tinta}` : "none", outlineOffset: 2 }} />
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${fs.length}, minmax(0, 1fr))`, gap: 7, marginTop: 6 }}>
+        {fs.map((x) => (
+          <span key={x.mk} style={{ fontSize: 12, textAlign: "center", color: x.mk === verMk ? T.tinta : T.suave,
+                                    fontWeight: x.mk === verMk ? 650 : 400 }}>{x.mk === mesAct ? "hoy" : cortoSueldo(x.mk)}</span>
+        ))}
+      </div>
+      {nota && <div style={{ marginTop: 10, fontSize: 12.5, color: nota.c, background: nota.bg, borderRadius: 10, padding: "8px 10px", lineHeight: 1.45 }}>{nota.txt}</div>}
+    </div>
+  );
+}
+
+// Todos los sueldos en una lista, para saltar a uno lejano
+function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
+  // Abre mostrando el sueldo de hoy (los que pasaron quedan arriba)
+  useEffect(() => {
+    const el = document.getElementById("sueldo-ahora");
+    if (el) el.scrollIntoView({ block: "center" });
+  }, []);
+  return (
+    <div onClick={onCerrar} style={{ position: "fixed", inset: 0, background: "rgba(14,43,37,.45)", zIndex: 90,
+                                      display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Tus sueldos"
+        style={{ width: "100%", maxWidth: 470, maxHeight: "82vh", overflowY: "auto", background: T.papel,
+                 borderRadius: "20px 20px 0 0", padding: "10px 16px calc(18px + env(safe-area-inset-bottom, 0px))" }}>
+        <div style={{ width: 40, height: 5, borderRadius: 3, background: "#B7C2B4", margin: "0 auto 10px" }} />
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: 18, fontWeight: 700 }}>Tus sueldos</span>
+          <button onClick={onCerrar} style={{ fontSize: 15, color: T.suave, minHeight: 44, padding: "0 4px" }}>Cerrar</button>
+        </div>
+        <div style={{ fontSize: 12.5, color: T.suave, lineHeight: 1.5, margin: "2px 0 12px" }}>
+          Cada sueldo va del día que cobrás hasta el día antes del próximo cobro.
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+          {todos.map((f) => {
+            const { ini, fin } = rangoDelPeriodo(f.mk, diaCobro);
+            const pasado = idxMes(f.mk) < idxMes(mesAct);
+            const ahora = f.mk === mesAct;
+            const val = pasado ? f.egresos : f.saldo;
+            return (
+              <button key={f.mk} onClick={() => onElegir(f.mk)} id={ahora ? "sueldo-ahora" : undefined}
+                style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 14px", borderRadius: 14, textAlign: "left",
+                         background: ahora ? T.tinta : pasado ? "#E4E9E1" : T.card, color: ahora ? "#F2F5F0" : T.tinta,
+                         boxShadow: f.mk === verMk && !ahora ? `inset 0 0 0 2px ${T.tinta}` : "none" }}>
+                <span style={{ flex: 1 }}>
+                  <span style={{ display: "block", fontSize: 14.5, fontWeight: 620 }}>{nombreSueldoMay(f.mk)}{ahora ? " · ahora" : ""}</span>
+                  <span style={{ display: "block", fontSize: 12, opacity: 0.8 }}>{ddmm(ini)} → {ddmm(fin)}{pasado ? " · cerrado" : ""}</span>
+                </span>
+                <span style={{ textAlign: "right" }}>
+                  <span className="num" style={{ display: "block", fontSize: 14, fontWeight: 650,
+                    color: ahora ? "#F2F5F0" : !pasado && val < 0 ? T.rojo : T.tinta }}>{corta(val)}</span>
+                  <span style={{ display: "block", fontSize: 11, opacity: 0.8 }}>{pasado ? "salió" : "llegás con"}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav }) {
   const hoy = hoyISO();
   const { ini, fin } = rangoDelPeriodo(mesAct, cfg.diaCobro);
   const [ajustando, setAjustando] = useState(false);
@@ -5455,13 +5694,26 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos }) {
   );
 
   return (
-    <div className="cima sube" style={{ padding: "18px 18px 12px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <span style={{ fontSize: 13, color: suave }}>
-          Sueldo de {MESN[+sumaMes(mesAct, -1).slice(5, 7) - 1]} · {ddmm(ini)} → {ddmm(fin)}
-        </span>
+    <div className="cima sube" style={{ padding: "16px 16px 12px" }}>
+      {nav}
+      {(() => {
+        const total = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(ini + "T12:00:00")) / 86400000) + 1);
+        const dia = Math.min(total, Math.max(1, total - diasQuedan + 1));
+        return (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ height: 6, borderRadius: 3, background: "rgba(255,255,255,.15)" }}>
+              <div style={{ width: `${Math.max(3, (dia / total) * 100)}%`, height: 6, borderRadius: 3, background: "#8FD3B0" }} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: suave, marginTop: 5 }}>
+              <span>Hoy, día {dia} de {total}</span><span>{diasQuedan === 1 ? "último día" : `faltan ${diasQuedan - 1} días`}</span>
+            </div>
+          </div>
+        );
+      })()}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 14 }}>
+        <span style={{ fontSize: 13, color: suave }}>{ajustando ? "Tu saldo real de hoy" : "Tenés hoy"}</span>
         <button onClick={() => { setAjustando(!ajustando); setReal(String(cfg.saldoHoy || "")); }}
-          style={{ fontSize: 12.5, color: "#7FD6A8", fontWeight: 600 }}>
+          style={{ fontSize: 12.5, color: "#7FD6A8", fontWeight: 600, minHeight: 32 }}>
           {ajustando ? "Cancelar" : "Ajustar con el banco"}
         </button>
       </div>
@@ -5494,14 +5746,21 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos }) {
         </div>
       ) : (
         <>
-          <div style={{ fontSize: 13, color: suave, marginTop: 14 }}>Libre para gastar</div>
-          <div className="plata hero" style={{ color: libre < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>
-            {plata(libre)}
+          <div className="plata hero" style={{ color: (cfg.saldoHoy || 0) < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>
+            {plata(cfg.saldoHoy || 0)}
           </div>
-          <div style={{ fontSize: 13.5, color: "#EAF0EC", marginTop: 4 }}>
-            {libre > 0
-              ? <><b className="num">{plata(porDia)}</b> <span style={{ color: suave }}>por día · quedan {diasQuedan} días</span></>
-              : <span style={{ color: "#F0A896" }}>Te faltan {plata(-libre)} para llegar al {ddmm(fin)}</span>}
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
+            {libre >= 0 ? (
+              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
+                Llegás al {ddmm(fin)} con <b className="num">{corta(libre)}</b></span>
+            ) : (
+              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(240,168,150,.18)", color: "#F6C3B6" }}>
+                Te faltan <b className="num">{corta(-libre)}</b> para llegar al {ddmm(fin)}</span>
+            )}
+            {porDia > 0 && (
+              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
+                <b className="num">{plata(porDia)}</b> por día</span>
+            )}
           </div>
 
           <div style={{ marginTop: 10 }}>
@@ -5525,7 +5784,6 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos }) {
           )}
 
           <div style={{ marginTop: 12 }}>
-            {fila("cuenta", "Tenés en la cuenta", plata(cfg.saldoHoy || 0), false)}
             {fila("pagar", "Falta pagar", plata(-egresos), pagos.length > 0)}
             {abierto === "pagar" && pagos.map((p) => (
               <div key={p.id} style={{ padding: "2px 0 8px 12px" }}>
@@ -5598,9 +5856,25 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const [verHistorial, setVerHistorial] = useState(false);
   const fin = filas[filas.length - 1];
   const mesAct = mesDeHoy();
+  // Qué sueldo estás mirando: arranca en el de hoy; ‹ › y la lista mueven entre todos
+  const [verMk, setVerMk] = useState(mesAct);
+  const [verLista, setVerLista] = useState(false);
+  const todos = useMemo(() => {
+    const primero = filas[0] ? filas[0].mk : mesAct;
+    return [...historial.filter((h) => idxMes(h.mk) < idxMes(primero)), ...filas];
+  }, [historial, filas, mesAct]);
+  const iVer = Math.max(0, todos.findIndex((x) => x.mk === verMk));
+  const fv = todos[iVer] || null;
+  const elegirSueldo = (mk) => { setVerMk(mk); setVerLista(false); setAbierta(null);
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { /* nada */ } };
+  const navSueldo = fv ? (
+    <NavSueldo mk={fv.mk} diaCobro={cfg.diaCobro}
+      antes={todos[iVer - 1] ? todos[iVer - 1].mk : null} despues={todos[iVer + 1] ? todos[iVer + 1].mk : null}
+      estado={fv.mk === mesAct ? "en curso" : idxMes(fv.mk) < idxMes(mesAct) ? "cerrado" : ""}
+      onCambiar={elegirSueldo} onLista={() => setVerLista(true)} />
+  ) : null;
   const mesEnCurso = filas[0] && filas[0].mk === mesAct ? filas[0] : null;
   const ahorroMes = mesEnCurso ? mesEnCurso.ahorro : 0;
   const pendiente = mesEnCurso ? mesEnCurso.egresos - mesEnCurso.ingresos : 0;
@@ -6315,11 +6589,19 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
 
   return (
     <div style={{ padding: 16, paddingBottom: 30 }}>
-      <div style={{ fontSize: 21, fontWeight: 660, letterSpacing: "-0.02em", marginBottom: 13 }}>
-        {saludo}{cfg.nombre ? `, ${cfg.nombre.split(" ")[0]}` : ""}
-      </div>
-      <PanelSueldo cfg={cfg} setCfg={setCfg} mes={mesEnCurso} mesAct={mesAct}
-        medios={medios} movs={movs} onVerGastos={onVerGastos} />
+      {!fv || fv.mk === mesAct ? (
+        <PanelSueldo cfg={cfg} setCfg={setCfg} mes={mesEnCurso} mesAct={mesAct}
+          medios={medios} movs={movs} onVerGastos={onVerGastos} nav={navSueldo} />
+      ) : (
+        <ResumenSueldo f={fv} nav={navSueldo} cerrado={idxMes(fv.mk) < idxMes(mesAct)} diaCobro={cfg.diaCobro}
+          inicio={todos[iVer - 1] && idxMes(todos[iVer - 1].mk) >= idxMes(mesAct) ? todos[iVer - 1].saldo : 0} />
+      )}
+      <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} />
+      <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
+      {verLista && (
+        <ListaSueldos todos={todos} mesAct={mesAct} verMk={verMk} diaCobro={cfg.diaCobro}
+          onElegir={elegirSueldo} onCerrar={() => setVerLista(false)} />
+      )}
       <MetaAhorro cfg={cfg} setCfg={setCfg} filas={filas}
         onProgramar={onEditarMov ? () => onEditarMov({ tipo: "ahorro", moneda: "USD", medio: "efectivo", recurrente: true }) : null} />
 
@@ -6470,59 +6752,12 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
       {escenariosCard}
 
       <div style={{ marginTop: 22, display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <span style={{ fontSize: 15.5, fontWeight: 620 }}>Flujo proyectado</span>
+        <span style={{ fontSize: 15.5, fontWeight: 620 }}>Todo el {fv ? nombreSueldo(fv.mk) : "sueldo"}</span>
         <button onClick={onAbrirAjustes} style={{ fontSize: 13, color: T.ambar, fontWeight: 600 }}>Ajustes</button>
       </div>
-
       <div style={{ fontSize: 12, color: T.suave, marginTop: 5, lineHeight: 1.5 }}>
-        Arranca en {etiqMesLargo(cfg.desdeMes)}. Al marcar algo como pagado o cobrado, se ajusta tu caja.
+        Tocalo para ver cada gasto. Al marcar algo como pagado o cobrado, se ajusta tu caja.
       </div>
-
-      <div className="scroll" style={{ display: "flex", gap: 7, overflowX: "auto", marginTop: 11, paddingBottom: 3 }}>
-        {HORIZONTES.map((h) => (
-          <button
-            key={h}
-            className={"chip" + (cfg.horizonte === h ? " on" : "")}
-            onClick={() => setCfg({ ...cfg, horizonte: h })}
-          >
-            {h === 1 ? "1 mes" : `${h} meses`}
-          </button>
-        ))}
-      </div>
-
-      {cfg.horizonte > 1 && (
-        <div className="card" style={{ padding: "15px 13px 9px", marginTop: 13 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline",
-                        padding: "0 3px" }}>
-            <span style={{ fontSize: 13, color: T.suave }}>
-              Al cierre de {etiqMesLargo(fin.mk)}
-            </span>
-            <span className="plata num" style={{ fontSize: 21,
-                  color: fin.saldo < 0 ? T.rojo : T.tinta }}>{plata(fin.saldo)}</span>
-          </div>
-          <Curva filas={filas} onTocar={(mk) => setAbierta(abierta === mk ? null : mk)} />
-          <div style={{ display: "flex", gap: 14, padding: "0 3px 8px", fontSize: 11.5, color: T.tenue }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 13, height: 2.5, background: T.verde, borderRadius: 2 }} />
-              lo que te queda
-            </span>
-            <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 13, height: 0, borderTop: `2px dashed ${T.rojo}` }} />
-              lo que sale
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: T.suave, padding: "0 3px 6px", lineHeight: 1.5 }}>
-            {(() => {
-              const peor = filas.reduce((a, b) => (b.saldo < a.saldo ? b : a));
-              if (peor.saldo < 0) return `Te vas abajo de cero en ${etiqMesLargo(peor.mk)}. Tocá el mes para ver por qué.`;
-              const primero = filas[0].saldo;
-              if (fin.saldo > primero * 1.25) return "Venís mejorando: cada mes te queda más.";
-              if (fin.saldo < primero * 0.75) return `Vas para abajo. Lo más ajustado es ${etiqMesLargo(peor.mk)}.`;
-              return "Te mantenés parejo en todo el período.";
-            })()}
-          </div>
-        </div>
-      )}
 
       {totPendAnt > 0 && (
         <div className="card" style={{ padding: "11px 14px", marginTop: 14, background: "#F6F7F3" }}>
@@ -6536,10 +6771,9 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
       )}
 
       <div className="eje" style={{ marginTop: 18 }}>
-        {filas.map((f) => mesCard(f, false))}
+        {fv && mesCard(fv, idxMes(fv.mk) < idxMes(mesAct))}
       </div>
 
-      <Vencimientos medios={medios} movs={movs} tc={cfg.tc} />
 
       {medios.some((m) => m.id !== "efectivo") && (
         <button onClick={onFinanciar} className="card"
@@ -6558,25 +6792,6 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
         </button>
       )}
 
-      {historial.length > 0 && (
-        <div style={{ marginTop: 18 }}>
-          <button
-            onClick={() => setVerHistorial(!verHistorial)}
-            style={{ width: "100%", padding: "13px 0", fontSize: 13.5, color: T.ambar, fontWeight: 600 }}
-          >
-            {verHistorial ? "Ocultar los meses cerrados" : "Ver los meses que ya cerraron"}
-          </button>
-          {verHistorial && (
-            <>
-              <div style={{ fontSize: 12, color: T.suave, lineHeight: 1.5, marginBottom: 11 }}>
-                Lo que pasó en los últimos {historial.length} meses, según lo que tenés cargado.
-                No muestro saldo porque solo conozco el de hoy.
-              </div>
-              <div className="eje">{historial.slice().reverse().map((f) => mesCard(f, true))}</div>
-            </>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -10478,8 +10693,43 @@ const ICONOS = {
   inv:  "M4 17.5 9.5 12l3.5 3.5L20 8M20 8h-4.5M20 8v4.5",
   sim:  "M5 8h14M5 16h14M9 5.5v5M15 13.5v5",
   rep:  "M8.5 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 19.5c0-3 2.5-4.5 5.5-4.5s5.5 1.5 5.5 4.5M16.5 15c2.5.3 4 1.8 4 4.5M15.5 10.5a2.6 2.6 0 0 0 0-5",
+  mas:  "M4 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M17 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
+  tarj: "M3.5 6.5h17v11h-17zM3.5 10h17M7 14.5h3",
+  imp:  "M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14",
+  fin:  "M5 19 19 5M7.5 9.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM16.5 18.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",
+  aj:   "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8",
+  cta:  "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5",
 };
-const TABS = [["hoy", "Hoy"], ["anot", "Gastos"], ["inv", "Invierto"], ["sim", "Simular"], ["rep", "Personas"]];
+// Menú de abajo: lo de todos los días. Invierto, Simular y el resto van en "Más".
+const TABS = [["hoy", "Hoy"], ["anot", "Gastos"], ["rep", "Personas"], ["mas", "Más"]];
+
+// Pantalla "Más": lo que se usa de vez en cuando
+function Mas({ opciones }) {
+  return (
+    <div style={{ padding: 16, paddingBottom: 30 }}>
+      <div style={{ fontSize: 21, fontWeight: 660, letterSpacing: "-0.02em", marginBottom: 12 }}>Más</div>
+      {opciones.map((g, k) => (
+        <div key={k} className="card" style={{ overflow: "hidden", marginBottom: 12 }}>
+          {g.map(([id, titulo, sub, fn], i) => (
+            <button key={id} onClick={fn}
+              style={{ display: "flex", width: "100%", alignItems: "center", gap: 12, padding: "13px 15px", textAlign: "left",
+                       borderTop: i ? `1px solid ${T.linea}` : "none", minHeight: 52 }}>
+              {ICONOS[id] && (
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke={T.tinta} strokeWidth="1.8"
+                     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONOS[id]} /></svg>
+              )}
+              <span style={{ flex: 1 }}>
+                <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{titulo}</span>
+                {sub && <span style={{ display: "block", fontSize: 12.5, color: T.suave, marginTop: 1 }}>{sub}</span>}
+              </span>
+              <span aria-hidden="true" style={{ color: T.tenue, fontSize: 17 }}>›</span>
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
 const SEED_VERSION = 6;
 const APP_VERSION = "beta 1.0";
 // Aplica un paquete de cambios armado afuera (por ejemplo, por Claude al revisar resúmenes).
@@ -11175,7 +11425,7 @@ export default function App() {
   const cfgTC = tcVivo ? { ...cfg, tc: tcVivo } : cfg;
   const desde = cfg.desdeMes || mesDeHoy();
   const filas = useMemo(
-    () => proyectar({ ...cfgTC, desdeMes: desde }, movs, medios, cfg.horizonte, null),
+    () => proyectar({ ...cfgTC, desdeMes: desde }, movs, medios, Math.max(12, cfg.horizonte || 1), null),
     [cfgTC, movs, medios, desde, cfg.horizonte]
   );
 
@@ -11316,6 +11566,18 @@ export default function App() {
           abrirPlan={abrirPlan} onPlanAbierto={() => setAbrirPlan(null)} />
       )}
       {tab === "inv" && <Invertido cfg={cfg} setCfg={setCfg} tc={cfgTC.tc} />}
+      {tab === "mas" && (
+        <Mas opciones={[
+          [["inv", "Invierto", "Plazos fijos, dólares, FCI", () => setTab("inv")],
+           ["sim", "Simular", "Escenarios: ¿qué pasa si…?", () => setTab("sim")]],
+          [["movs", "Todos los movimientos", "Fijos, cuotas e ingresos cargados", () => setTab("movs")],
+           ["tarj", "Mis medios de pago", "Tarjetas, cierres y vencimientos", () => setVerMedios(true)],
+           ["imp", "Importar un resumen", "PDF de la tarjeta", () => setVerImportar(true)],
+           ["fin", "Financiar una compra", "Cuotas, tasas y qué conviene", () => setVerFinanciar(true)]],
+          [["aj", "Ajustes", "Día de cobro, letra grande, paquetes, backup", () => setVerAjustes(true)],
+           ["cta", "Mi cuenta", perfil ? "@" + perfil.usuario : "", () => setVerCuenta(true)]],
+        ]} />
+      )}
       {tab === "rep" && (
         <PersonasNube sesion={sesion} deudas={deudas} perfiles={perfiles}
           cargando={cargandoDeudas} onActualizar={refrescarDeudas}
@@ -11340,7 +11602,7 @@ export default function App() {
         paddingBottom: "env(safe-area-inset-bottom, 6px)",
       }}>
         {TABS.map(([id, n]) => {
-          const on = tab === id || (id === "anot" && tab === "movs");
+          const on = tab === id || (id === "anot" && tab === "movs") || (id === "mas" && (tab === "inv" || tab === "sim"));
           return (
             <button key={id} onClick={() => setTab(id)}
               aria-label={n} aria-current={on ? "page" : undefined}
