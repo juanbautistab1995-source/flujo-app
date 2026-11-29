@@ -44,6 +44,9 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
   en el flujo, si pagó otro, `pct` es la tuya (`pctAlFlujo` al liquidar).
 - **Liquidar** (`liquidarAnotador`): pasa gastos del anotador a `movs` (efectivo como ya pagado: ajuste 0 + aplicado 0;
   tarjeta a su resumen; compartidos con persona). El gasto queda con `mov` y no se puede volver a liquidar ni editar desde el anotador.
+- **Hoy por sueldo** (`NavSueldo`, `ListaSueldos`, `ComoSale`, `TarjetaDetalle`, `ProximosSueldos`): se mira un sueldo por vez (‹ ›, lista);
+  la proyección se calcula siempre a 12 sueldos. Falta pagar / falta cobrar tienen botones para marcar al toque (usan `ajustar`, `pagarVarios`, `liquidar`).
+  Gastos también se mira por sueldo, con "Lo que viene en este sueldo" (sale de `filas`) y filtros por tipo. Menú: Hoy · Gastos · Personas · Más.
 - **Panel del sueldo** (`PanelSueldo` en Hoy): libre para gastar = saldo − falta pagar + falta cobrar, por día hasta el fin del período,
   con la regla de vencimientos.
 - **Paquetes de cambios** (`aplicarCambiosPaquete`, Ajustes → "Aplicar un paquete de cambios"): JSON

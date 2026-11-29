@@ -5442,15 +5442,126 @@ function ResumenSueldo({ f, nav, cerrado, inicio, diaCobro }) {
   );
 }
 
+// Una tarjeta: el resumen que pagás en ese sueldo, sus fechas y lo que ya va al próximo
+function TarjetaDetalle({ medio, f, filas, mesAct, onPagarVarios, onImportar, onCerrar, color }) {
+  const hoy = hoyISO();
+  const cs = ciclosDe(medio).filter((c) => c && c.cierre && c.vto);
+  const i = cs.findIndex((c) => periodoDe(c.vto) === f.mk);
+  const c = i >= 0 ? cs[i] : null;
+  const previo = i > 0 ? cs[i - 1] : null;
+  const prox = c ? (cs[i + 1] || siguienteCiclo(c)) : null;
+  const items = f.items.filter((x) => (x.mv.medio || "efectivo") === medio.id && x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda)
+    .sort((a, b) => b.monto - a.monto);
+  const lista = items.filter((x) => !x.soloDeuda && !x.ahorro).map((x) => ({ id: x.mv.id, pesos: x.monto }));
+  const total = f.porMedio[medio.id] || 0;
+  const pagada = c && f.mk === mesAct && c.vto < hoy;
+  const fProx = prox ? filas.find((x) => x.mk === periodoDe(prox.vto)) : null;
+  const itProx = fProx ? fProx.items.filter((x) => (x.mv.medio || "efectivo") === medio.id && x.monto > 0
+    && !x.ingreso && !x.devolucion && !x.deuda) : [];
+  const totProx = fProx ? fProx.porMedio[medio.id] || 0 : 0;
+  const fijos = itProx.filter((x) => x.mv.recurrente).reduce((a, x) => a + x.monto, 0);
+  const cuotas = itProx.filter((x) => !x.mv.recurrente && (+x.mv.cuotas || 1) > 1).reduce((a, x) => a + x.monto, 0);
+  const compras = Math.max(0, totProx - fijos - cuotas);
+  const hoyCiclo = cicloParaFecha(medio, hoy);
+  const dd = (iso) => `${+iso.slice(8, 10)}/${+iso.slice(5, 7)}`;
+  const caja = { background: T.card, borderRadius: 14, padding: "10px 12px" };
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 95, background: T.papel, overflowY: "auto" }}>
+      <div style={{ maxWidth: 470, margin: "0 auto", padding: "8px 16px calc(24px + env(safe-area-inset-bottom, 0px))" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button onClick={onCerrar} aria-label="Volver" style={{ minWidth: 44, minHeight: 44, fontSize: 26, color: T.tinta, textAlign: "left" }}>‹</button>
+          <span style={{ fontSize: 18, fontWeight: 700 }}>{medio.nombre || medio.corto}</span>
+        </div>
+        <div style={{ marginTop: 6, padding: 18, borderRadius: 18, background: color || T.tinta, color: "#fff" }}>
+          <div style={{ fontSize: 13, opacity: 0.88 }}>{c ? `Resumen que ${pagada ? "pagaste" : "pagás"} el ${diaYFecha(c.vto)}` : "Lo que pagás en ese sueldo"}</div>
+          <div className="plata" style={{ fontSize: 34, marginTop: 2 }}>{plata(total)}</div>
+          <div style={{ fontSize: 13, opacity: 0.9, marginTop: 4 }}>
+            {c && previo ? `Compras del ${dd(sumaDias(previo.cierre, 1))} al ${dd(c.cierre)} · ` : ""}sale del {nombreSueldo(f.mk)}
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+            {f.mk === mesAct && !pagada && lista.length > 0 && onPagarVarios && (
+              <button onClick={() => {
+                const tot = lista.reduce((a, x) => a + x.pesos, 0);
+                if (window.confirm(`¿Ya pagaste el resumen de ${medio.nombre}? Descuento ${plata(tot)} de tu caja (lo podés deshacer).`)) {
+                  onPagarVarios(f.mk, lista, medio.nombre); onCerrar();
+                }
+              }} style={{ flex: 1, minHeight: 44, borderRadius: 12, background: "#fff", color: T.tinta, fontWeight: 650, fontSize: 14 }}>Ya lo pagué</button>
+            )}
+            {onImportar && (
+              <button onClick={onImportar}
+                style={{ flex: 1, minHeight: 44, borderRadius: 12, border: "1px solid rgba(255,255,255,.55)", color: "#fff", fontWeight: 600, fontSize: 14 }}>
+                Importar PDF</button>
+            )}
+          </div>
+        </div>
+
+        {c && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginTop: 12 }}>
+            <div style={caja}><div style={{ fontSize: 11.5, color: T.suave }}>{c.cierre < hoy ? "Cerró" : "Cierra"}</div><div className="num" style={{ fontSize: 15, fontWeight: 650 }}>{dd(c.cierre)}</div></div>
+            <div style={caja}><div style={{ fontSize: 11.5, color: T.suave }}>Próximo cierre</div><div className="num" style={{ fontSize: 15, fontWeight: 650 }}>{prox ? dd(prox.cierre) : "—"}</div></div>
+            <div style={caja}><div style={{ fontSize: 11.5, color: T.suave }}>Próximo vto.</div><div className="num" style={{ fontSize: 15, fontWeight: 650 }}>{prox ? dd(prox.vto) : "—"}</div></div>
+          </div>
+        )}
+        {c && c.estimado && <div style={{ fontSize: 12, color: T.suave, marginTop: 6 }}>Fechas estimadas: confirmalas con el resumen.</div>}
+
+        {fProx && totProx > 0 && (
+          <div className="card" style={{ padding: "13px 15px", marginTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+              <span style={{ fontSize: 15, fontWeight: 650 }}>Lo que ya va al próximo</span>
+              <span className="num" style={{ fontSize: 14, fontWeight: 650 }}>{plata(totProx)}</span>
+            </div>
+            {hoyCiclo && (
+              <div style={{ fontSize: 12.5, color: T.suave, marginTop: 4, lineHeight: 1.45 }}>
+                Si comprás hoy con esta tarjeta, lo pagás el {dd(hoyCiclo.vto)} con el {nombreSueldo(periodoDe(hoyCiclo.vto))}.
+              </div>
+            )}
+            <div style={{ height: 10, borderRadius: 5, background: T.papel, display: "flex", overflow: "hidden", marginTop: 10 }}>
+              <span style={{ width: `${(fijos / totProx) * 100}%`, background: T.tinta }} />
+              <span style={{ width: `${(cuotas / totProx) * 100}%`, background: "#8FC9AE" }} />
+              <span style={{ width: `${(compras / totProx) * 100}%`, background: "#E0A93A" }} />
+            </div>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, fontSize: 12, color: T.suave }}>
+              {fijos > 0 && <span><b style={{ color: T.tinta }}>■</b> Fijos {corta(fijos)}</span>}
+              {cuotas > 0 && <span><b style={{ color: "#4F9C7A" }}>■</b> Cuotas {corta(cuotas)}</span>}
+              {compras > 0 && <span><b style={{ color: "#B07A10" }}>■</b> Compras {corta(compras)}</span>}
+            </div>
+          </div>
+        )}
+
+        <div style={{ fontSize: 12.5, color: T.suave, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".03em", margin: "16px 2px 6px" }}>
+          En este resumen · {items.length}
+        </div>
+        <div className="card" style={{ overflow: "hidden" }}>
+          {items.map((x, k) => (
+            <div key={x.mv.id + k} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px",
+                                            borderTop: k ? `1px solid ${T.linea}` : "none" }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.mv.detalle}</span>
+                <span style={{ display: "block", fontSize: 12, color: T.suave }}>
+                  {[(x.mv.fechaCompra || x.mv.fecha) ? dd(x.mv.fechaCompra || x.mv.fecha) : "", x.mv.recurrente ? "fijo" : "",
+                    x.cuota && (+x.mv.cuotas || 1) > 1 ? `cuota ${x.cuota}` : "", x.estimado ? "estimado" : "", x.mv.persona ? `con ${x.mv.persona}` : ""].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              <span className="num" style={{ fontSize: 14, fontWeight: 600 }}>{plata(x.monto)}</span>
+            </div>
+          ))}
+          {!items.length && <div style={{ padding: 14, fontSize: 13, color: T.suave }}>No hay gastos cargados en este resumen.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Cómo sale la plata de un sueldo: efectivo/débito y cada tarjeta, con su vencimiento
-function ComoSale({ f, medios, mesAct, onVerGastos }) {
+function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, onImportar }) {
   const [abierto, setAbierto] = useState(null);
+  const [tarjeta, setTarjeta] = useState(null);
   if (!f) return null;
   const hoy = hoyISO();
   const gasto = (x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda;
   const itemsDe = (id) => f.items.filter((x) => gasto(x) && (x.mv.medio || "efectivo") === id && (id !== "efectivo" || !x.soloDeuda))
     .sort((a, b) => b.monto - a.monto);
-  const filas = [];
+  const rows = [];
   const efItems = itemsDe("efectivo");
   const efvo = f.porMedio.efectivo || 0;
   if (efvo > 0) {
@@ -5458,7 +5569,7 @@ function ComoSale({ f, medios, mesAct, onVerGastos }) {
     const pasas = f.netos.filter((n) => n.neto < 0).reduce((a, n) => a - n.neto, 0);
     const partes = [fijos > 0 ? `fijos ${corta(fijos)}` : "", efvo - fijos - pasas > 1 ? `otros ${corta(efvo - fijos - pasas)}` : "",
                     pasas > 0 ? `a personas ${corta(pasas)}` : ""].filter(Boolean);
-    filas.push({ id: "efectivo", nombre: "Efectivo y débito", sub: partes.join(" · ") || "de tu cuenta", monto: efvo,
+    rows.push({ id: "efectivo", nombre: "Efectivo y débito", sub: partes.join(" · ") || "de tu cuenta", monto: efvo,
                  color: T.verde, signo: true, items: efItems,
                  extra: f.netos.filter((n) => n.neto < 0).map((n) => ({ det: "Le pasás a " + n.persona, monto: -n.neto })) });
   }
@@ -5470,11 +5581,11 @@ function ComoSale({ f, medios, mesAct, onVerGastos }) {
     const pagada = c && f.mk === mesAct && c.vto < hoy;
     const sub = c ? `${pagada ? "venció" : "vence"} ${diaYFecha(c.vto)}${c.cierre ? ` · ${c.cierre <= hoy ? "cerró" : "cierra"} ${+c.cierre.slice(8, 10)}/${+c.cierre.slice(5, 7)}` : ""}${c.estimado ? " · fecha estimada" : ""}`
       : "sin fecha cargada";
-    filas.push({ id: m.id, nombre: m.nombre || m.corto, sub, monto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
+    rows.push({ id: m.id, nombre: m.nombre || m.corto, sub, monto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
                  items: itemsDe(m.id), pagada, vto: c ? c.vto : "9" });
   });
-  if (!filas.length) return null;
-  const [ef, ...tarj] = filas[0].id === "efectivo" ? filas : [null, ...filas];
+  if (!rows.length) return null;
+  const [ef, ...tarj] = rows[0].id === "efectivo" ? rows : [null, ...rows];
   tarj.sort((a, b) => (a.vto < b.vto ? -1 : 1));
   const orden = ef ? [ef, ...tarj] : tarj;
   const total = orden.reduce((a, x) => a + x.monto, 0);
@@ -5488,7 +5599,7 @@ function ComoSale({ f, medios, mesAct, onVerGastos }) {
         const open = abierto === r.id;
         return (
           <div key={r.id} style={{ borderTop: k ? `1px solid ${T.linea}` : "none", marginTop: k ? 0 : 6 }}>
-            <button onClick={() => setAbierto(open ? null : r.id)} aria-expanded={open}
+            <button onClick={() => (r.id === "efectivo" ? setAbierto(open ? null : r.id) : setTarjeta(r))} aria-expanded={r.id === "efectivo" ? open : undefined}
               style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 0", textAlign: "left" }}>
               <span aria-hidden="true" style={{ width: 34, height: 24, borderRadius: 5, background: r.color, flex: "none",
                 display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 13, fontWeight: 700 }}>
@@ -5503,6 +5614,7 @@ function ComoSale({ f, medios, mesAct, onVerGastos }) {
                   color: r.pagada ? T.suave : T.tinta, textDecoration: r.pagada ? "line-through" : "none" }}>{plata(r.monto)}</span>
                 {r.pagada && <span style={{ display: "block", fontSize: 11, color: T.verde }}>pagada</span>}
               </span>
+              <span aria-hidden="true" style={{ color: T.tenue, fontSize: 15, marginLeft: -2 }}>{r.id === "efectivo" ? (open ? "▾" : "▸") : "›"}</span>
             </button>
             {open && (
               <div style={{ padding: "0 0 10px 44px" }}>
@@ -5524,6 +5636,11 @@ function ComoSale({ f, medios, mesAct, onVerGastos }) {
           </div>
         );
       })}
+      {tarjeta && (
+        <TarjetaDetalle medio={medios.find((m) => m.id === tarjeta.id)} color={tarjeta.color} f={f} filas={filas} mesAct={mesAct}
+          onPagarVarios={onPagarVarios} onImportar={onImportar ? () => { setTarjeta(null); onImportar(); } : null}
+          onCerrar={() => setTarjeta(null)} />
+      )}
     </div>
   );
 }
@@ -5618,7 +5735,7 @@ function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
   );
 }
 
-function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav }) {
+function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav, onAjustar, onPagarVarios, onLiquidar }) {
   const hoy = hoyISO();
   const { ini, fin } = rangoDelPeriodo(mesAct, cfg.diaCobro);
   const [ajustando, setAjustando] = useState(false);
@@ -5639,21 +5756,40 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav 
       if (monto <= 0) return;
       const c = ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === mesAct && x.vto >= hoy)
         || ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === mesAct);
-      pagos.push({ id: m.id, nombre: m.nombre, corto: m.corto || m.nombre, monto, fecha: c ? c.vto : fin, tarjeta: true });
+      // Un toque: "ya pagué este resumen" (descuenta de la caja una vez; se puede deshacer)
+      const lista = mes.items.filter((i) => (i.mv.medio || "efectivo") === m.id && !i.deuda && !i.soloDeuda && !i.ahorro
+        && !i.devolucion && !i.ingreso && i.monto > 0).map((i) => ({ id: i.mv.id, pesos: i.monto }));
+      const tot = lista.reduce((a, x) => a + x.pesos, 0);
+      pagos.push({ id: m.id, nombre: m.nombre, corto: m.corto || m.nombre, monto, fecha: c ? c.vto : fin, tarjeta: true,
+                   marcar: onPagarVarios && lista.length ? () => {
+                     if (window.confirm(`¿Ya pagaste el resumen de ${m.nombre}? Descuento ${plata(tot)} de tu caja (lo podés deshacer).`))
+                       onPagarVarios(mesAct, lista, m.nombre);
+                   } : null });
     });
-    const efvo = mes.items.filter((x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.ahorro
+    const efvo = mes.items.filter((x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda
       && (x.mv.medio || "efectivo") === "efectivo");
     const totEf = mes.porMedio.efectivo || 0;   // ya incluye lo que le pasás a otras personas
     if (totEf > 0) pagos.push({ id: "efectivo", nombre: "Efectivo y débito", corto: "Efvo", monto: totEf,
-                                fecha: null, detalle: [...efvo.map((x) => [x.mv.detalle, x.monto]),
-                                  ...mes.netos.filter((n) => n.neto < 0).map((n) => ["Le pasás a " + n.persona, -n.neto])] });
+                                fecha: null, detalle: [
+                                  ...efvo.map((x) => [x.mv.detalle, x.monto, onAjustar ? () => onAjustar(mesAct, x.mv.id, 0, {
+                                    usd: x.ahorro ? (x.usd || 0) : 0, pesos: x.monto }) : null, x.ahorro ? "Hecha" : "Pagado"]),
+                                  ...mes.netos.filter((n) => n.neto < 0).map((n) => ["Le pasás a " + n.persona, -n.neto,
+                                    onLiquidar ? () => onLiquidar(mesAct, n.persona, (n.liquidado || 0) + n.neto) : null, "Se lo pasé"])] });
   }
   pagos.sort((a, b) => (a.fecha || "9") < (b.fecha || "9") ? -1 : 1);
   const marcas = pagos.filter((p) => p.tarjeta && p.fecha >= ini && p.fecha <= fin);
   const cobros = mes ? [
-    ...mes.items.filter((x) => x.ingreso && x.monto > 0).map((x) => [x.mv.detalle, x.monto]),
-    ...mes.netos.filter((n) => n.neto > 0).map((n) => [n.persona, n.neto]),
+    ...mes.items.filter((x) => x.ingreso && x.monto > 0).map((x) => [x.mv.detalle, x.monto,
+      onAjustar ? () => onAjustar(mesAct, x.mv.id, 0, { usd: 0, pesos: -x.monto }) : null, "Cobrado"]),
+    ...mes.netos.filter((n) => n.neto > 0).map((n) => ["Te pasa " + n.persona, n.neto,
+      onLiquidar ? () => onLiquidar(mesAct, n.persona, (n.liquidado || 0) + n.neto) : null, "Me lo pasó"]),
   ] : [];
+  // Botón chico para marcar al toque, al lado de cada cosa que falta
+  const marca = (fn, txt) => (fn ? (
+    <button onClick={fn}
+      style={{ flex: "none", fontSize: 12, fontWeight: 650, color: T.tinta, background: "#7FD6A8", borderRadius: 999,
+               padding: "0 11px", minHeight: 30 }}>{txt} ✓</button>
+  ) : null);
 
   // Lo anotado en este sueldo
   const anot = (cfg.anotador || []).filter((g) => g.fecha >= ini && g.fecha <= fin);
@@ -5786,26 +5922,36 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav 
           <div style={{ marginTop: 12 }}>
             {fila("pagar", "Falta pagar", plata(-egresos), pagos.length > 0)}
             {abierto === "pagar" && pagos.map((p) => (
-              <div key={p.id} style={{ padding: "2px 0 8px 12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
-                  <span style={{ color: "#EAF0EC" }}>{p.fecha ? ddmm(p.fecha) + " · " : ""}{p.nombre}</span>
+              <div key={p.id} style={{ padding: "4px 0 8px 12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13 }}>
+                  <span style={{ color: "#EAF0EC", flex: 1, minWidth: 0 }}>{p.fecha ? ddmm(p.fecha) + " · " : ""}{p.nombre}</span>
                   <span className="num" style={{ color: "#EAF0EC" }}>{plata(p.monto)}</span>
+                  {marca(p.marcar, "Pagada")}
                 </div>
-                {p.detalle && p.detalle.slice(0, 8).map(([n, v], i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5,
-                                        color: suave, marginTop: 3, paddingLeft: 10 }}>
-                    <span>{n}</span><span className="num">{plata(v)}</span>
+                {p.detalle && p.detalle.map(([n, v, fn, txt], i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
+                                        fontSize: 12.5, color: suave, marginTop: 5, paddingLeft: 10 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n}</span>
+                    <span className="num">{plata(v)}</span>
+                    {marca(fn, txt)}
                   </div>
                 ))}
               </div>
             ))}
             {fila("cobrar", "Falta cobrar", plata(ingresos), cobros.length > 0)}
-            {abierto === "cobrar" && cobros.map(([n, v], i) => (
-              <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5,
-                                    padding: "2px 0 6px 12px", color: "#EAF0EC" }}>
-                <span>{n}</span><span className="num">{plata(v)}</span>
+            {abierto === "cobrar" && cobros.map(([n, v, fn, txt], i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13,
+                                    padding: "4px 0 6px 12px", color: "#EAF0EC" }}>
+                <span style={{ flex: 1, minWidth: 0 }}>{n}</span><span className="num">{plata(v)}</span>
+                {marca(fn, txt)}
               </div>
             ))}
+            {(abierto === "pagar" || abierto === "cobrar") && (
+              <div style={{ fontSize: 11.5, color: suave, padding: "2px 0 8px 12px", lineHeight: 1.45 }}>
+                Al marcarlo se mueve tu saldo de hoy una sola vez (pagado baja, cobrado sube) y deja de figurar acá.
+                Con cuánto llegás no cambia. Se puede deshacer.
+              </div>
+            )}
           </div>
 
           <button onClick={onVerGastos}
@@ -6591,12 +6737,14 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
     <div style={{ padding: 16, paddingBottom: 30 }}>
       {!fv || fv.mk === mesAct ? (
         <PanelSueldo cfg={cfg} setCfg={setCfg} mes={mesEnCurso} mesAct={mesAct}
-          medios={medios} movs={movs} onVerGastos={onVerGastos} nav={navSueldo} />
+          medios={medios} movs={movs} onVerGastos={onVerGastos} nav={navSueldo}
+          onAjustar={onAjustar} onPagarVarios={onPagarVarios} onLiquidar={onLiquidar} />
       ) : (
         <ResumenSueldo f={fv} nav={navSueldo} cerrado={idxMes(fv.mk) < idxMes(mesAct)} diaCobro={cfg.diaCobro}
           inicio={todos[iVer - 1] && idxMes(todos[iVer - 1].mk) >= idxMes(mesAct) ? todos[iVer - 1].saldo : 0} />
       )}
-      <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} />
+      <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} filas={filas}
+        onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} />
       <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
       {verLista && (
         <ListaSueldos todos={todos} mesAct={mesAct} verMk={verMk} diaCobro={cfg.diaCobro}
@@ -7740,7 +7888,7 @@ function ConfigMP({ sesion, estado, onRecargar, onCerrar }) {
   );
 }
 
-function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, onTraerSiri }) {
+function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, onTraerSiri, filas = [] }) {
   // Lo que ya está en el flujo muestra la categoría que tiene allá: si la cambiás en Movimientos, cambia acá
   const catMov = useMemo(() => {
     const o = {};
@@ -7750,7 +7898,10 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
   const lista = (Array.isArray(cfg.anotador) ? cfg.anotador : []).map((g) =>
     g.mov && catMov[g.mov] && catMov[g.mov] !== g.categoria ? { ...g, categoria: catMov[g.mov] } : g);
   const hoy = hoyISO();
-  const [rango, setRango] = useState("sueldo");   // sueldo | semana | mes
+  const [rango] = useState("sueldo");   // todo se mira por sueldo
+  const [perVer, setPerVer] = useState(mesDeHoy());   // qué sueldo estás mirando
+  const [tipo, setTipo] = useState("todo");            // todo | anot | tarj | fijos | pers
+  const [tarjVer, setTarjVer] = useState(null);
   const [mesVer, setMesVer] = useState(hoy.slice(0, 7));
   const [vista, setVista] = useState("medio");    // medio | cat
   const [alta, setAlta] = useState(null);         // null | {} nuevo | gasto a editar
@@ -7841,12 +7992,9 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
     const lunes = sumaDias(hoy, -((d.getDay() + 6) % 7));
     desde = lunes; hasta = hoy; titulo = "Esta semana";
   } else if (rango === "sueldo") {
-    const h = new Date(hoy + "T12:00:00");
-    let ini = new Date(h.getFullYear(), h.getMonth(), dc, 12);
-    if (h.getDate() < dc) ini = new Date(h.getFullYear(), h.getMonth() - 1, dc, 12);
-    desde = isoDe(ini); hasta = hoy;
-    const fin = sumaDias(isoDe(new Date(ini.getFullYear(), ini.getMonth() + 1, dc, 12)), -1);
-    titulo = `Sueldo de ${MESN[ini.getMonth()]} · ${desde.slice(8, 10)}/${desde.slice(5, 7)} → ${fin.slice(8, 10)}/${fin.slice(5, 7)}`;
+    const r = rangoDelPeriodo(perVer, cfg.diaCobro);
+    desde = r.ini; hasta = r.fin < hoy ? r.fin : hoy;
+    titulo = `${nombreSueldoMay(perVer)} · ${ddmm(r.ini)} → ${ddmm(r.fin)}`;
   } else {
     desde = mesVer + "-01"; hasta = mesVer + "-31"; titulo = etiqMesLargo(mesVer);
   }
@@ -7880,7 +8028,11 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
   };
   const encontrados = buscando ? lista.filter(coincide) : [];
   const totEnc = encontrados.reduce((a, g) => a + pagado(g), 0);
-  const visibles = buscando ? encontrados : filtro ? enRango.filter((g) => clave(g) === filtro) : enRango;
+  // Filtro rápido por tipo (Todo · Lo que anoté · Tarjetas · Fijos · Con personas)
+  const tipoOk = (g) => tipo === "todo" || tipo === "anot" || (tipo === "tarj" && (g.medio || "efectivo") !== "efectivo" && g.pagadoPor !== "otro")
+    || (tipo === "pers" && !!g.persona);
+  const enTipo = enRango.filter(tipoOk);
+  const visibles = buscando ? encontrados : filtro ? enTipo.filter((g) => clave(g) === filtro) : enTipo;
 
   // Lista por día, el más nuevo arriba
   const porDia = {};
@@ -7997,12 +8149,26 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
         </div>
       )}
 
-      <div className="scroll" style={{ display: "flex", gap: 6, overflowX: "auto", marginTop: 14 }}>
-        {[["sueldo", "Este sueldo"], ["semana", "Semana"], ["mes", "Mes"]].map(([id, n]) => (
-          <button key={id} className={"chip sm" + (rango === id ? " on" : "")}
-            onClick={() => { setRango(id); setFiltro(null); }}>{n}</button>
-        ))}
-      </div>
+      {(() => {
+        const ant = sumaMes(perVer, -1), sig = sumaMes(perVer, 1);
+        const puedeSig = idxMes(sig) <= idxMes(mesDeHoy()) + 11;
+        const r = rangoDelPeriodo(perVer, cfg.diaCobro);
+        const btn = { minHeight: 44, minWidth: 58, padding: "0 12px", borderRadius: 22, background: T.card,
+                      border: `1px solid ${T.linea}`, color: T.tinta, fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap" };
+        return (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginTop: 14 }}>
+            <button style={btn} onClick={() => { setPerVer(ant); setFiltro(null); }} aria-label={`Ver el ${nombreSueldo(ant)}`}>‹ {cortoSueldo(ant)}</button>
+            <button onClick={() => { setPerVer(mesDeHoy()); setFiltro(null); }} style={{ flex: 1, textAlign: "center", minHeight: 44 }}
+              aria-label="Volver al sueldo de hoy">
+              <div style={{ fontSize: 16, fontWeight: 650 }}>{nombreSueldoMay(perVer)}</div>
+              <div style={{ fontSize: 12.5, color: T.suave }}>{ddmm(r.ini)} → {ddmm(r.fin)}{perVer === mesDeHoy() ? " · en curso" : ""}</div>
+            </button>
+            {puedeSig
+              ? <button style={btn} onClick={() => { setPerVer(sig); setFiltro(null); }} aria-label={`Ver el ${nombreSueldo(sig)}`}>{cortoSueldo(sig)} ›</button>
+              : <span style={{ minWidth: 58 }} />}
+          </div>
+        );
+      })()}
 
       <div style={{ position: "relative", marginTop: 12 }}>
         <input value={busca} onChange={(e) => setBusca(e.target.value)} enterKeyHint="search" autoCorrect="off"
@@ -8032,7 +8198,81 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
         </div>
       )}
 
-      {!buscando && <div className="cima" style={{ padding: "16px 18px", marginTop: 12 }}>
+      {!buscando && (
+        <div className="scroll" style={{ display: "flex", gap: 6, overflowX: "auto", marginTop: 10, paddingBottom: 2 }}>
+          {[["todo", "Todo"], ["anot", "Lo que anoté"], ["tarj", "Tarjetas"], ["fijos", "Fijos"], ["pers", "Con personas"]].map(([id, n]) => (
+            <button key={id} className={"chip sm" + (tipo === id ? " on" : "")} style={{ flex: "0 0 auto" }}
+              onClick={() => { setTipo(id); setFiltro(null); }}>{n}</button>
+          ))}
+          <span style={{ flex: "0 0 12px" }} />
+        </div>
+      )}
+      {!buscando && tipo !== "anot" && (() => {
+        // Lo que viene en este sueldo: resúmenes, fijos, lo de personas y lo que falta cobrar
+        const f = filas.find((x) => x.mk === perVer);
+        if (!f || idxMes(perVer) < idxMes(mesDeHoy())) return null;
+        const { fin } = rangoDelPeriodo(perVer, cfg.diaCobro);
+        const v = [];
+        if (tipo === "todo" || tipo === "tarj") medios.filter((m) => m.id !== "efectivo").forEach((m, i) => {
+          const monto = f.porMedio[m.id] || 0;
+          if (monto <= 0) return;
+          const c = ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === perVer);
+          if (c && perVer === mesDeHoy() && c.vto < hoy) return;   // ya venció: se da por pagada
+          const n = f.items.filter((x) => (x.mv.medio || "efectivo") === m.id && x.monto > 0 && !x.ingreso && !x.devolucion).length;
+          v.push({ k: "t" + m.id, fecha: c ? c.vto : fin, det: "Resumen " + (m.nombre || m.corto), sub: `${n} ${n === 1 ? "gasto" : "gastos"} · tocá para verlos`,
+                   monto: -monto, abrir: () => setTarjVer({ medio: m, color: COLORES_MEDIO[i % COLORES_MEDIO.length], f }) });
+        });
+        if (tipo === "todo" || tipo === "fijos") f.items.filter((x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda
+          && x.mv.recurrente && (x.mv.medio || "efectivo") === "efectivo").forEach((x) => {
+          v.push({ k: "f" + x.mv.id, fecha: null, det: x.mv.detalle, sub: "fijo · efectivo o débito" + (x.estimado ? " · estimado" : ""), monto: -x.monto });
+        });
+        if (tipo === "todo" || tipo === "pers") f.netos.filter((n) => Math.abs(n.neto) >= 1).forEach((n) => {
+          v.push({ k: "p" + n.persona, fecha: fin, det: n.neto < 0 ? `Le pasás a ${n.persona}` : `Te pasa ${n.persona}`,
+                   sub: "neto del sueldo", monto: n.neto < 0 ? n.neto : n.neto });
+        });
+        if (tipo === "todo") f.items.filter((x) => x.ingreso && x.monto > 0).forEach((x) => {
+          v.push({ k: "i" + x.mv.id, fecha: x.mv.fecha && periodoDe(x.mv.fecha) === perVer ? x.mv.fecha : null, det: x.mv.detalle,
+                   sub: "falta cobrar", monto: x.monto });
+        });
+        if (!v.length) return null;
+        v.sort((a, b) => ((a.fecha || "9") < (b.fecha || "9") ? -1 : 1));
+        const tot = v.reduce((a, x) => a + x.monto, 0);
+        return (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: T.suave, fontWeight: 600,
+                          padding: "14px 2px 6px", textTransform: "uppercase", letterSpacing: ".03em" }}>
+              <span>{perVer === mesDeHoy() ? "Lo que viene en este sueldo" : "Lo que viene en ese sueldo"}</span>
+              <span className="num">{tot < 0 ? "−" : "+"}{corta(Math.abs(tot))}</span>
+            </div>
+            <div className="card" style={{ overflow: "hidden", border: `1px dashed ${T.eje}` }}>
+              {v.map((x, k) => {
+                const Tag = x.abrir ? "button" : "div";
+                return (
+                  <Tag key={x.k} onClick={x.abrir}
+                    style={{ display: "flex", width: "100%", alignItems: "center", gap: 10, padding: "10px 14px", textAlign: "left",
+                             borderTop: k ? `1px solid ${T.linea}` : "none" }}>
+                    <span style={{ width: 38, flex: "none", textAlign: "center", fontSize: 11.5, color: T.suave, lineHeight: 1.15 }}>
+                      {x.fecha ? <><b className="num" style={{ display: "block", fontSize: 15, color: T.tinta }}>{+x.fecha.slice(8, 10)}</b>{MESN[+x.fecha.slice(5, 7) - 1]}</> : "en el sueldo"}
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.det}</span>
+                      <span style={{ display: "block", fontSize: 12, color: T.suave }}>{x.sub}</span>
+                    </span>
+                    <span className="num" style={{ fontSize: 14, fontWeight: 600, color: x.monto > 0 ? T.verde : T.tinta }}>
+                      {x.monto > 0 ? "+" : ""}{plata(Math.abs(x.monto))}</span>
+                    {x.abrir && <span aria-hidden="true" style={{ color: T.tenue }}>›</span>}
+                  </Tag>
+                );
+              })}
+            </div>
+          </>
+        );
+      })()}
+      {tarjVer && (
+        <TarjetaDetalle medio={tarjVer.medio} color={tarjVer.color} f={tarjVer.f} filas={filas} mesAct={mesDeHoy()}
+          onCerrar={() => setTarjVer(null)} />
+      )}
+      {!buscando && tipo === "fijos" ? null : !buscando && <div className="cima" style={{ padding: "16px 18px", marginTop: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           {rango === "mes"
             ? <button onClick={() => { setMesVer(sumaMes(mesVer, -1)); setFiltro(null); }}
@@ -8197,6 +8437,13 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.detalle}</span>
                     <span style={{ display: "block", fontSize: 11.5, color: T.tenue, marginTop: 1 }}>
                       {nomCat(catDe(g))} · {nomMedio(g.medio)}
+                      {(() => {
+                        // Con tarjeta: cuándo sale la plata de verdad
+                        if (g.pagadoPor === "otro" || !g.medio || g.medio === "efectivo") return "";
+                        const m = medios.find((x) => x.id === g.medio);
+                        const c = m && cicloParaFecha(m, g.fecha);
+                        return c ? ` · sale ${+c.vto.slice(8, 10)}/${+c.vto.slice(5, 7)}` : "";
+                      })()}
                       {g.cuotas > 1 ? ` · ${g.cuotas} cuotas` : ""}
                       {+g.devPct > 0 || +g.devTope > 0
                         ? ` · reintegro ${+g.devPct > 0 ? g.devPct + "%" : corta(+g.devTope)}` : ""}
@@ -11542,7 +11789,7 @@ export default function App() {
           onRevisar={(clave) => setCfg({ ...cfg, revisadas: { ...(cfg.revisadas || {}), [clave]: true } })}
         />
       )}
-      {tab === "anot" && <Anotador cfg={cfgTC} onLiquidar={liquidarAnotador} sesion={sesion} onTraerSiri={traerBandeja}
+      {tab === "anot" && <Anotador cfg={cfgTC} onLiquidar={liquidarAnotador} sesion={sesion} onTraerSiri={traerBandeja} filas={filas}
                               setCfg={(c) => setCfg({ ...cfg, anotador: c.anotador,
                                 anotadorAprende: c.anotadorAprende || cfg.anotadorAprende,
                                 saldoHoy: c.saldoHoy != null ? c.saldoHoy : cfg.saldoHoy,
