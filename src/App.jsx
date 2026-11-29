@@ -18,6 +18,21 @@ const T = {
   verdeBg: "#E4F0EA",
 };
 
+// Letra grande y más contraste, para quien ve poco. Se elige en Ajustes (o en la entrada)
+// y queda guardado en ese celular. Agranda los textos chicos y oscurece los grises.
+const LETRA_GRANDE = (() => { try { return localStorage.getItem("bz:letra") === "1"; } catch (e) { return false; } })();
+if (LETRA_GRANDE) {
+  Object.assign(T, { suave: "#33443F", tenue: "#4A5B55", linea: "#B7C2B4" });
+  try { document.documentElement.classList.add("grande"); } catch (e) { /* sin DOM */ }
+}
+const cambiarLetraGrande = (si) => {
+  try { localStorage.setItem("bz:letra", si ? "1" : "0"); } catch (e) { /* sin storage */ }
+  window.location.reload();
+};
+const ESCALA_GRANDE = [[9.5, 12.5], [10, 13], [10.5, 13.5], [11, 14], [11.5, 14.5], [12, 15], [12.5, 15.5],
+  [13, 16], [13.5, 16.5], [14, 17], [14.5, 17.5], [15, 18], [15.5, 18.5], [16, 19], [16.5, 19.5], [17, 20], [18, 21]]
+  .map(([a, b]) => `html.grande .bz [style*="font-size: ${a}px"] { font-size: ${b}px !important; }`).join("\n");
+
 const CSS = `
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   .bz { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -74,6 +89,15 @@ const CSS = `
   .bz .btn.ghost { background: ${T.card}; color: ${T.tinta}; border: 1px solid ${T.linea}; }
   .bz .btn.peligro { background: ${T.rojo}; color: #fff; }
   @media (prefers-reduced-motion: no-preference) { .bz .grow { transition: width .3s ease; } }
+  /* Letra grande */
+  html.grande .bz .eyebrow, html.grande .bz .aviso { font-size: 16px; }
+  html.grande .bz .lbl { font-size: 15.5px; }
+  html.grande .bz .chip { font-size: 16.5px; }
+  html.grande .bz .chip.sm { font-size: 15.5px; }
+  html.grande .bz .btn { font-size: 18px; }
+  html.grande .bz input, html.grande .bz textarea, html.grande .bz select { font-size: 18px; }
+  html.grande .bz ::placeholder { color: #5B6B65; opacity: 1; }
+  ${ESCALA_GRANDE}
 `;
 
 /* ===================== MEDIOS DE PAGO ===================== */
@@ -1266,8 +1290,11 @@ function proyectar(cfg, movs, medios, meses, extra) {
       }
       // El sueldo de este período ya lo cobraste (es lo que lo abre) y tu saldo de hoy ya lo tiene.
       // Vale aunque le hayas corregido el monto este mes. Si lo marcaste "Ya lo cobré", ya quedó saldado arriba.
+      // Solo si ajustaste el saldo con el banco desde que arrancó el período (con 3 días de margen por
+      // si el sueldo entró antes por un fin de semana): si no, tu saldo todavía no lo tiene y falta entrar.
       if (DIA_CORTE && mk === mesDeHoy() && mv.tipo === "ingreso" && esSueldo(mv)
-          && (mv.recurrente || String(mv.fecha || "").slice(0, 10) <= hoyISO())) {
+          && (mv.recurrente || String(mv.fecha || "").slice(0, 10) <= hoyISO())
+          && (!cfg.ultimoAjuste || cfg.ultimoAjuste >= sumaDias(rangoDelPeriodo(mk, cfg.diaCobro).ini, -3))) {
         items.push({ mv, monto: 0, base: m, ingreso: true, saldado: true, autoCobrado: true });
         return;
       }
@@ -2229,6 +2256,10 @@ function Acceso() {
           <div style={{ fontSize: 13.5, color: T.suave, marginTop: 6, lineHeight: 1.5 }}>
             Tus gastos, tus cuotas y lo que te deben, en un solo lugar.
           </div>
+          <button onClick={() => cambiarLetraGrande(!LETRA_GRANDE)}
+            style={{ marginTop: 12, fontSize: 14, fontWeight: 620, color: T.ambar, padding: "6px 10px" }}>
+            {LETRA_GRANDE ? "Volver a la letra normal" : "Aa  Letra más grande"}
+          </button>
         </div>
 
         <div className="card" style={{ padding: 20 }}>
@@ -8209,6 +8240,16 @@ function Ajustes({ cfg, setCfg, medios, movs, onBorrarVarios, onReiniciar, onImp
       </div>
 
       <div style={{ padding: 16, paddingBottom: 50 }}>
+        <div style={{ marginBottom: 18 }}>
+          <label className="lbl">Tamaño de la letra</label>
+          <div style={{ display: "flex", gap: 7 }}>
+            <button className={"chip" + (!LETRA_GRANDE ? " on" : "")} onClick={() => LETRA_GRANDE && cambiarLetraGrande(false)}>Normal</button>
+            <button className={"chip" + (LETRA_GRANDE ? " on" : "")} onClick={() => !LETRA_GRANDE && cambiarLetraGrande(true)}>Grande y más contraste</button>
+          </div>
+          <div style={{ fontSize: 12, color: T.suave, marginTop: 6, lineHeight: 1.5 }}>
+            Agranda los textos chicos y oscurece los grises. Queda guardado en este celular.
+          </div>
+        </div>
         <div style={{ marginBottom: 18 }}>
           <label className="lbl">Cotización del dólar</label>
           <div style={{ display: "flex", gap: 7, marginBottom: 10 }}>

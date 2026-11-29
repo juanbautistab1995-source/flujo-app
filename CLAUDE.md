@@ -13,7 +13,8 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
 ## Cómo piensa la app (no romper esto)
 - **Período de caja por sueldo** (`cfg.diaCobro`, `cfg.mesPorSueldo`, `DIA_CORTE`, `periodoDe()`). Si cobrás el 28,
   noviembre va del 28/10 al 27/11: el sueldo del 28/10 paga noviembre. `mesDeHoy()` devuelve el período, no el mes calendario.
-  En el período en curso el sueldo ya está cobrado (lo tiene `saldoHoy`), aunque se le haya corregido el monto ese mes.
+  En el período en curso el sueldo se da por cobrado (lo tiene `saldoHoy`) solo si ajustaste el saldo con el banco desde el inicio del período (3 días de margen, `cfg.ultimoAjuste`); si no, figura en "falta entrar". Vale aunque se le haya corregido el monto ese mes.
+- **Letra grande** (`localStorage bz:letra`, Ajustes o la entrada): agranda los textos chicos (reglas `html.grande`) y oscurece los grises de `T`. Es por celular, no se guarda en Supabase.
 - **Flujo de fondos por vencimiento.** Un gasto con tarjeta va al mes en que vence el resumen,
   que es cuando sale la plata. La compra puede ser de otro mes. `mesDePago()` decide eso con los ciclos de la tarjeta.
 - **Ciclos de tarjeta** (`medio.ciclos = [{cierre, vto, estimado?}]`). Los reales vienen de los resúmenes.
