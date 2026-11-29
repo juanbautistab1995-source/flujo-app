@@ -2542,9 +2542,12 @@ function Medios({ medios, movs, onGuardar, onCerrar }) {
 
 /* ===================== ACTUALIZAR CICLOS ===================== */
 // Ventana que aparece cuando el ultimo cierre cargado ya paso.
-function ActualizarCiclos({ pendientes, medios, onGuardar, onPostergar }) {
+function ActualizarCiclos({ pendientes: pendIni, medios, onGuardar, onPostergar }) {
+  // La lista se fija al abrir: al guardar una tarjeta deja de estar pendiente y la lista de afuera
+  // se achica; si siguiéramos esa, el índice se pasaba de largo y la pantalla quedaba en blanco.
+  const [pendientes] = useState(pendIni);
   const [i, setI] = useState(0);
-  const m = pendientes[i];
+  const m = medios.find((x) => x.id === (pendientes[i] || {}).id) || pendientes[i] || pendientes[0];
   const cs = (m.ciclos || []).slice().sort((a, b) => (a.cierre < b.cierre ? -1 : 1));
   const ult = cs[cs.length - 1];
   const sug = ult ? siguienteCiclo(ult) : cicloTentativo(m, hoyISO());
@@ -2558,8 +2561,9 @@ function ActualizarCiclos({ pendientes, medios, onGuardar, onPostergar }) {
         ? { ...x, ciclos: [...(x.ciclos || []), estimado ? { cierre, vto, estimado: true } : { cierre, vto }] }
         : x);
     onGuardar(nuevos);
+    if (i + 1 >= pendientes.length) { onPostergar(); return; }
     if (i + 1 < pendientes.length) {
-      const sig = pendientes[i + 1];
+      const sig = medios.find((x) => x.id === pendientes[i + 1].id) || pendientes[i + 1];
       const c2 = (sig.ciclos || []).slice().sort((a, b) => (a.cierre < b.cierre ? -1 : 1));
       const s2 = c2.length ? siguienteCiclo(c2[c2.length - 1]) : { cierre: hoyISO(), vto: hoyISO() };
       setCierre(s2.cierre); setVto(s2.vto); setI(i + 1);
@@ -7904,7 +7908,7 @@ function ConfigMP({ sesion, estado, onRecargar, onCerrar }) {
   );
 }
 
-function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, onTraerSiri, filas = [] }) {
+function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, onTraerSiri, filas = [], onEditarMov }) {
   // Lo que ya está en el flujo muestra la categoría que tiene allá: si la cambiás en Movimientos, cambia acá
   const catMov = useMemo(() => {
     const o = {};
@@ -7913,6 +7917,21 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
   }, [movs]);
   const lista = (Array.isArray(cfg.anotador) ? cfg.anotador : []).map((g) =>
     g.mov && catMov[g.mov] && catMov[g.mov] !== g.categoria ? { ...g, categoria: catMov[g.mov] } : g);
+  // Gastos cargados a mano directo en el flujo (el + de Hoy, "Más datos"): no están en el anotador,
+  // pero son gastos y se tienen que ver acá. Solo se muestran; se editan con el formulario del flujo.
+  const deFlujo = useMemo(() => {
+    const ligados = new Set((cfg.anotador || []).map((g) => g.mov).filter(Boolean));
+    return (movs || []).filter((m) => m && /^m\d{13}$/.test(m.id) && m.tipo === "gasto" && !m.recurrente && m.fecha
+      && !ligados.has(m.id)).map((m) => ({
+        id: "flujo:" + m.id, mov: m.id, deFlujo: true, fecha: String(m.fecha).slice(0, 10), detalle: m.detalle,
+        monto: m.moneda === "USD" ? Math.round((+m.montoUsd || +m.monto || 0) * (+cfg.tc || 0)) : +m.monto || 0,
+        medio: m.pagadoPor === "otro" ? "efectivo" : m.medio || "efectivo", categoria: m.categoria || "Otros",
+        cuotas: m.cuotas, persona: m.persona, pagadoPor: m.pagadoPor,
+        ...(m.persona ? { pct: pctAlFlujo(m) } : {}),
+        ...(m.pagadoPor === "otro" ? { devolverEn: m.mesInicio } : {}),
+      }));
+  }, [movs, cfg.anotador, cfg.tc]);
+  const listaVer = useMemo(() => [...lista, ...deFlujo], [lista, deFlujo]);
   const hoy = hoyISO();
   const [rango] = useState("sueldo");   // todo se mira por sueldo
   const [perVer, setPerVer] = useState(mesDeHoy());   // qué sueldo estás mirando
@@ -7996,7 +8015,11 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
              saldoHoy: Math.round((cfg.saldoHoy || 0) + (viejo ? +viejo.restoCaja || 0 : 0)) });
   };
   const abrir = (g) => {
-    if (g.mov && !g.autoFlujo) { setAviso(`"${g.detalle}" ya está en el flujo: cambialo (también la categoría) desde Movimientos.`); return; }
+    if (g.mov && !g.autoFlujo) {
+      const mv = (movs || []).find((x) => x.id === g.mov);
+      if (mv && onEditarMov) { onEditarMov(mv); return; }
+      setAviso(`"${g.detalle}" ya está en el flujo: cambialo (también la categoría) desde Movimientos.`); return;
+    }
     setAviso(""); setAlta(g);
   };
 
@@ -8014,7 +8037,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
   } else {
     desde = mesVer + "-01"; hasta = mesVer + "-31"; titulo = etiqMesLargo(mesVer);
   }
-  const enRango = lista.filter((g) => g.fecha >= desde && g.fecha <= hasta);
+  const enRango = listaVer.filter((g) => g.fecha >= desde && g.fecha <= hasta);
   const total = enRango.reduce((a, g) => a + pagado(g), 0);
   const teDeben = enRango.reduce((a, g) => a + (g.persona && g.pagadoPor !== "otro" ? (+g.monto || 0) * (+g.pct || 0) : 0), 0);
   const debes = enRango.reduce((a, g) => a + (g.persona && g.pagadoPor === "otro" ? (+g.monto || 0) * (1 - (+g.pct || 0)) : 0), 0);
@@ -8042,7 +8065,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
       return texto.includes(t);
     });
   };
-  const encontrados = buscando ? lista.filter(coincide) : [];
+  const encontrados = buscando ? listaVer.filter(coincide) : [];
   const totEnc = encontrados.reduce((a, g) => a + pagado(g), 0);
   // Filtro rápido por tipo (Todo · Lo que anoté · Tarjetas · Fijos · Con personas)
   const tipoOk = (g) => tipo === "todo" || tipo === "anot" || (tipo === "tarj" && (g.medio || "efectivo") !== "efectivo" && g.pagadoPor !== "otro")
@@ -8465,7 +8488,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
                         ? ` · reintegro ${+g.devPct > 0 ? g.devPct + "%" : corta(+g.devTope)}` : ""}
                       {g.origen === "siri" ? " · por Siri" : ""}
                       {g.persona ? (g.pagadoPor === "otro"
-                        ? ` · pagó ${g.persona}${!g.mov && g.devolverEn ? `, se lo devolvés con el ${nombreSueldo(g.devolverEn)}` : ""}`
+                        ? ` · pagó ${g.persona}${g.devolverEn ? `, se lo devolvés con el ${nombreSueldo(g.devolverEn)}` : ""}`
                         : ` · ${g.persona} te debe ${corta((+g.monto || 0) * (+g.pct || 0))}`) : ""}
                     </span>
                   </span>
@@ -11823,6 +11846,7 @@ export default function App() {
         />
       )}
       {tab === "anot" && <Anotador cfg={cfgTC} onLiquidar={liquidarAnotador} sesion={sesion} onTraerSiri={traerBandeja} filas={filas}
+        onEditarMov={(mv) => setEditando(mv)}
                               setCfg={(c) => setCfg({ ...cfg, anotador: c.anotador,
                                 anotadorAprende: c.anotadorAprende || cfg.anotadorAprende,
                                 saldoHoy: c.saldoHoy != null ? c.saldoHoy : cfg.saldoHoy,
