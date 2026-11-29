@@ -37,6 +37,9 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
   se los pasan al movimiento (el motor los calcula con `devolucionDe`). El texto de Siri entiende "reintegro del 25% (tope X) a la primer cuota / a la caja".
 - **Editar una tarjeta** (Mis medios de pago) conserva sus ciclos y demás datos. Si a una tarjeta le falta el ciclo de un mes con resumen importado,
   la carga lo rearma hacia atrás como estimado (`completarCiclosPerdidos`).
+- **Lo que pagó otra persona** (`pagadoPor: "otro"`): no importa con qué pagó; se elige cuándo se lo devolvés (`devolverEn` en Gastos,
+  chips en el form). Va al período de sueldo (`periodoDe`), nunca al mes calendario. En Gastos `pct` es la parte de la otra persona;
+  en el flujo, si pagó otro, `pct` es la tuya (`pctAlFlujo` al liquidar).
 - **Liquidar** (`liquidarAnotador`): pasa gastos del anotador a `movs` (efectivo como ya pagado: ajuste 0 + aplicado 0;
   tarjeta a su resumen; compartidos con persona). El gasto queda con `mov` y no se puede volver a liquidar ni editar desde el anotador.
 - **Panel del sueldo** (`PanelSueldo` en Hoy): libre para gastar = saldo − falta pagar + falta cobrar, por día hasta el fin del período,
