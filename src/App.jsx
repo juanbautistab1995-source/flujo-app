@@ -5553,7 +5553,7 @@ function TarjetaDetalle({ medio, f, filas, mesAct, onPagarVarios, onImportar, on
 }
 
 // Cómo sale la plata de un sueldo: efectivo/débito y cada tarjeta, con su vencimiento
-function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, onImportar }) {
+function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, onImportar, onDesmarcar }) {
   const [abierto, setAbierto] = useState(null);
   const [tarjeta, setTarjeta] = useState(null);
   if (!f) return null;
@@ -5575,20 +5575,30 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
   }
   medios.filter((m) => m.id !== "efectivo").forEach((m, i) => {
     const monto = f.porMedio[m.id] || 0;
-    if (monto <= 0) return;
+    // La marcaste pagada a mano: no desaparece, queda tachada con la opción de desmarcarla
+    const marcados = f.items.filter((x) => (x.mv.medio || "efectivo") === m.id && x.saldado && !x.autoPagado
+      && !x.ingreso && !x.devolucion && (x.base || 0) > 0);
+    if (monto <= 0 && !marcados.length) return;
     const cs = ciclosDe(m);
     const c = cs.find((x) => x.vto && periodoDe(x.vto) === f.mk);
     const pagada = c && f.mk === mesAct && c.vto < hoy;
     const sub = c ? `${pagada ? "venció" : "vence"} ${diaYFecha(c.vto)}${c.cierre ? ` · ${c.cierre <= hoy ? "cerró" : "cierra"} ${+c.cierre.slice(8, 10)}/${+c.cierre.slice(5, 7)}` : ""}${c.estimado ? " · fecha estimada" : ""}`
       : "sin fecha cargada";
-    rows.push({ id: m.id, nombre: m.nombre || m.corto, sub, monto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
-                 items: itemsDe(m.id), pagada, vto: c ? c.vto : "9" });
+    const aMano = monto <= 0 && marcados.length > 0;
+    rows.push({ id: m.id, nombre: m.nombre || m.corto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
+                 sub: aMano ? "la marcaste como pagada" : sub,
+                 monto: aMano ? marcados.reduce((a, x) => a + (x.base || 0), 0) : monto,
+                 items: itemsDe(m.id), pagada: pagada || aMano, vto: c ? c.vto : "9",
+                 desmarcar: aMano && onDesmarcar && f.mk === mesAct ? () => {
+                   if (window.confirm(`¿Desmarco ${m.nombre} como pagada? Vuelve a "falta pagar" y sumo ${plata(marcados.reduce((a, x) => a + (x.base || 0), 0))} a tu saldo. Si después de marcarla ajustaste con el banco, ajustá de nuevo.`))
+                     onDesmarcar(f.mk, marcados.map((x) => x.mv.id), m.nombre);
+                 } : null });
   });
   if (!rows.length) return null;
   const [ef, ...tarj] = rows[0].id === "efectivo" ? rows : [null, ...rows];
   tarj.sort((a, b) => (a.vto < b.vto ? -1 : 1));
   const orden = ef ? [ef, ...tarj] : tarj;
-  const total = orden.reduce((a, x) => a + x.monto, 0);
+  const total = orden.filter((x) => !x.pagada).reduce((a, x) => a + x.monto, 0);
   return (
     <div className="card" style={{ padding: "13px 15px 6px", marginTop: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
@@ -5616,6 +5626,12 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
               </span>
               <span aria-hidden="true" style={{ color: T.tenue, fontSize: 15, marginLeft: -2 }}>{r.id === "efectivo" ? (open ? "▾" : "▸") : "›"}</span>
             </button>
+            {r.desmarcar && (
+              <div style={{ padding: "0 0 10px 44px", marginTop: -4 }}>
+                <button onClick={r.desmarcar} style={{ fontSize: 12.5, color: T.ambar, fontWeight: 600, minHeight: 32 }}>
+                  No la pagué todavía · desmarcar</button>
+              </div>
+            )}
             {open && (
               <div style={{ padding: "0 0 10px 44px" }}>
                 {[...r.items.map((x) => ({ det: x.mv.detalle + (x.cuota ? ` · ${x.cuota}` : ""), monto: x.monto, est: x.estimado })),
@@ -5978,7 +5994,7 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
   );
 }
 
-function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPagarVarios, onLiquidar, coti, estadoCoti, onRefrescar, tcVivo,
+function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPagarVarios, onLiquidar, onDesmarcar, coti, estadoCoti, onRefrescar, tcVivo,
                historial = [], cerradas = [], revisadas = {}, onRevisar,
                estimados = [], onAbrirMedios, onAbrirImportar,
                invertido = { total: 0, porTipo: {} }, onVerInvertido, onVerGastos, onFinanciar,
@@ -6744,7 +6760,7 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
           inicio={todos[iVer - 1] && idxMes(todos[iVer - 1].mk) >= idxMes(mesAct) ? todos[iVer - 1].saldo : 0} />
       )}
       <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} filas={filas}
-        onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} />
+        onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} onDesmarcar={onDesmarcar} />
       <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
       {verLista && (
         <ListaSueldos todos={todos} mesAct={mesAct} verMk={verMk} diaCobro={cfg.diaCobro}
@@ -11642,6 +11658,23 @@ export default function App() {
     setCfg({ ...cfg, ajustes: a, aplicados: ap, confirmados: conf, saldoHoy: Math.round(caja) });
   };
 
+  // Lo contrario de pagarVarios: vuelve a "falta pagar" y devuelve a la caja lo que se había descontado
+  const desmarcarVarios = (mk, ids, nombre) => {
+    const ap = { ...(cfg.aplicados || {}) }, apMes = { ...(ap[mk] || {}) };
+    const a = { ...(cfg.ajustes || {}) }, delMes = { ...(a[mk] || {}) };
+    const conf = { ...(cfg.confirmados || {}) }, confMes = { ...(conf[mk] || {}) };
+    let caja = cfg.saldoHoy || 0, n = 0;
+    ids.forEach((id) => {
+      if (!(id in delMes) && !apMes[id]) return;
+      if (apMes[id]) caja += Math.round(apMes[id].pesos || 0);
+      delete delMes[id]; delete apMes[id]; delete confMes[id]; n++;
+    });
+    if (!n) return;
+    marcarUndo("el resumen " + (nombre || "") + " desmarcado");
+    a[mk] = delMes; ap[mk] = apMes; conf[mk] = confMes;
+    setCfg({ ...cfg, ajustes: a, aplicados: ap, confirmados: conf, saldoHoy: Math.round(caja) });
+  };
+
   // Registrar que una persona te pasó plata (+) o que se la pasaste vos (−).
   // total = lo liquidado ESE mes con esa persona, acumulado. null = deshacer.
   const liquidar = (mk, persona, total) => {
@@ -11749,7 +11782,7 @@ export default function App() {
       {tab === "hoy" && (
         <Hoy
           cfg={{ ...cfgTC, desdeMes: desde }} setCfg={setCfg} filas={filas} medios={medios} movs={movs}
-          onAbrirAjustes={() => setVerAjustes(true)} onAjustar={ajustar} onPagarVarios={pagarVarios} onLiquidar={liquidar}
+          onAbrirAjustes={() => setVerAjustes(true)} onAjustar={ajustar} onPagarVarios={pagarVarios} onDesmarcar={desmarcarVarios} onLiquidar={liquidar}
           onGuardarMov={guardarMov} onEditarMov={(mv) => setEditando(mv)}
           coti={coti} estadoCoti={estadoCoti} onRefrescar={refrescar} tcVivo={tcVivo}
           historial={historial} cerradas={[]} estimados={estimados}
