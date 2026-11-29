@@ -2622,6 +2622,15 @@ function ActualizarCiclos({ pendientes, medios, onGuardar, onPostergar }) {
   );
 }
 
+// Nombre corto de una tarjeta sin cortarlo a la mitad ("Provinci" → "Provincia")
+const nombreCortoMedio = (m) => {
+  if (m.id === "efectivo") return "Efectivo";
+  const c = m.corto || m.nombre || "";
+  if (m.banco && m.banco !== "Otro" && c.length === 8 && m.banco.length > 8
+      && m.banco.toLowerCase().startsWith(c.toLowerCase())) return m.banco;
+  return c;
+};
+
 /* ===================== CARGA RÁPIDA ===================== */
 // Un gasto en tres toques: monto, con qué lo pagaste, listo.
 function Rapido({ medios, movs = [], cfg = {}, onGuardar, onDetallado, onImportar, onCerrar }) {
@@ -2661,19 +2670,30 @@ function Rapido({ medios, movs = [], cfg = {}, onGuardar, onDetallado, onImporta
   return (
     <div style={{ ...PANTALLA, background: T.papel, zIndex: 85,
                   display: "flex", flexDirection: "column" }}>
-      <div style={{ padding: "13px 16px", display: "flex", justifyContent: "space-between",
-                    alignItems: "center" }}>
-        <button onClick={onCerrar} style={{ fontSize: 15, color: T.suave }}>Cancelar</button>
-        <span style={{ fontSize: 14.5, fontWeight: 620 }}>Nuevo gasto</span>
-        <button onClick={onDetallado} style={{ fontSize: 13.5, color: T.ambar, fontWeight: 600 }}>
-          Más opciones
-        </button>
+      {/* Arriba: botones de verdad (44 px de alto, fáciles de tocar), no textos sueltos */}
+      <div style={{ padding: "10px 12px 4px", display: "flex", justifyContent: "space-between",
+                    alignItems: "center", gap: 8 }}>
+        <button onClick={onCerrar}
+          style={{ minHeight: 44, padding: "0 13px", borderRadius: 22, fontSize: 15, color: T.tinta, whiteSpace: "nowrap",
+                   background: T.card, border: `1px solid ${T.linea}` }}>Cancelar</button>
+        {onImportar && n === 0 ? (
+          <button onClick={onImportar}
+            style={{ minHeight: 44, padding: "0 13px", borderRadius: 22, fontSize: 14.5, fontWeight: 600, whiteSpace: "nowrap",
+                     color: T.ambar, background: T.ambarBg }}>Importar PDF</button>
+        ) : (
+          <span style={{ fontSize: 16, fontWeight: 650 }}>Nuevo gasto</span>
+        )}
+        <button onClick={onDetallado}
+          style={{ minHeight: 44, padding: "0 13px", borderRadius: 22, fontSize: 15, fontWeight: 600, whiteSpace: "nowrap",
+                   color: T.tinta, background: T.card, border: `1px solid ${T.linea}` }}>Más datos</button>
       </div>
 
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center",
-                    padding: "0 20px", minHeight: 0 }}>
-        <div className="plata" style={{ fontSize: 46, textAlign: "center", letterSpacing: "-0.04em",
-              color: n > 0 ? T.tinta : T.tenue, fontVariantNumeric: "tabular-nums" }}>
+      {/* El medio scrollea si no entra (letra grande, pantalla chica) y si sobra lugar queda centrado */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column",
+                    padding: "0 20px", WebkitOverflowScrolling: "touch" }}>
+      <div style={{ marginTop: "auto", marginBottom: "auto", paddingTop: 10, paddingBottom: 6 }}>
+        <div className="plata" style={{ fontSize: 44, textAlign: "center", letterSpacing: "-0.04em",
+              color: n > 0 ? T.tinta : T.suave, fontVariantNumeric: "tabular-nums" }}>
           {n > 0 ? plata(n) : "$0"}
         </div>
         {cuotas > 1 && n > 0 && (
@@ -2684,29 +2704,31 @@ function Rapido({ medios, movs = [], cfg = {}, onGuardar, onDetallado, onImporta
 
         <input value={detalle} onChange={(e) => setDetalle(e.target.value)}
           placeholder="¿En qué? (opcional)"
-          style={{ marginTop: 18, textAlign: "center", fontSize: 16, background: "transparent",
-                   border: "none", borderBottom: `1px solid ${T.linea}`, borderRadius: 0 }} />
+          style={{ marginTop: 12, textAlign: "center", fontSize: 17, minHeight: 46,
+                   background: T.card, border: `1px solid ${T.linea}`, borderRadius: 13 }} />
         {catNom && detalle.trim() && (
-          <div style={{ textAlign: "center", fontSize: 12, color: T.tenue, marginTop: 7 }}>
+          <div style={{ textAlign: "center", fontSize: 13, color: T.suave, marginTop: 7 }}>
             lo guardo en {catNom}
           </div>
         )}
 
-        <div className="scroll" style={{ display: "flex", gap: 6, overflowX: "auto",
-              marginTop: 18, paddingBottom: 3 }}>
+        {/* Con qué pagaste: todos a la vista (sin scroll escondido) y con el nombre completo */}
+        <div style={{ display: "flex", gap: 7, flexWrap: "wrap", justifyContent: "center", marginTop: 12 }}>
           {medios.map((m) => (
-            <button key={m.id} className={"chip sm" + (medio === m.id ? " on" : "")}
-              onClick={() => setMedio(m.id)}>{m.corto || m.nombre}</button>
+            <button key={m.id} className={"chip" + (medio === m.id ? " on" : "")}
+              style={{ minHeight: 42 }}
+              onClick={() => setMedio(m.id)}>{nombreCortoMedio(m)}</button>
           ))}
         </div>
 
         {medio !== "efectivo" && (
-          <div className="scroll" style={{ display: "flex", gap: 6, overflowX: "auto",
-                marginTop: 9, paddingBottom: 3 }}>
-            {[1, 3, 6, 9, 12, 18].map((c) => (
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", justifyContent: "center", marginTop: 10 }}>
+            {[1, 3, 6, 9, 12].map((c) => (
               <button key={c} className={"chip sm" + (cuotas === c ? " on" : "")}
-                onClick={() => setCuotas(c)}>{c === 1 ? "1 pago" : c + " cuotas"}</button>
+                style={{ minHeight: 38, minWidth: c === 1 ? 0 : 44 }}
+                onClick={() => setCuotas(c)}>{c === 1 ? "1 pago" : c}</button>
             ))}
+            <span style={{ alignSelf: "center", fontSize: 13, color: T.suave }}>cuotas</span>
           </div>
         )}
 
@@ -2737,31 +2759,27 @@ function Rapido({ medios, movs = [], cfg = {}, onGuardar, onDetallado, onImporta
           </div>
         )}
 
-        <div style={{ fontSize: 12, color: T.suave, marginTop: 13, textAlign: "center" }}>
+        <div style={{ fontSize: 13.5, color: T.tinta, marginTop: 10, textAlign: "center" }}>
           {medio === "efectivo" ? "Sale de tu caja ahora"
-            : `Lo pagás en ${etiqMesLargo(mesPago)}`}
+            : <>Lo pagás con el resumen de <b>{etiqMesLargo(mesPago)}</b></>}
         </div>
       </div>
+      </div>
 
-      <div style={{ padding: "10px 12px 16px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+      {/* Abajo: teclado y Guardar, con aire para la barra del navegador y el borde del iPhone */}
+      <div style={{ padding: "10px 12px", paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 7 }}>
           {["1","2","3","4","5","6","7","8","9","000","0","b"].map((t) => (
             <button key={t} onClick={() => tecla(t)}
-              style={{ padding: "17px 0", fontSize: t === "b" ? 19 : 22, fontWeight: 500,
+              style={{ padding: "11px 0", minHeight: 48, fontSize: t === "b" ? 19 : 22, fontWeight: 500,
                        background: T.card, borderRadius: 13, border: `1px solid ${T.linea}` }}>
               {t === "b" ? "⌫" : t}
             </button>
           ))}
         </div>
         <button className="btn" style={{ marginTop: 10, opacity: n > 0 ? 1 : 0.4 }} onClick={guardar}>
-          Guardar
+          {n > 0 ? `Guardar ${plata(n)}` : "Guardar"}
         </button>
-        {onImportar && n === 0 && (
-          <button onClick={onImportar}
-            style={{ marginTop: 11, width: "100%", fontSize: 13.5, color: T.ambar, fontWeight: 600 }}>
-            O importá el PDF de un resumen
-          </button>
-        )}
       </div>
     </div>
   );
