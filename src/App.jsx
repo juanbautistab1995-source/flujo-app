@@ -243,6 +243,16 @@ const mesAltaDeId = (id) => {
   return periodoDe(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
 };
 const hoyISO = () => fechaLocal();
+// Nombre corto de un período: "sueldo de nov" (el período 2026-12 arranca con el sueldo del 28/11)
+function nombreSueldo(mk) {
+  return DIA_CORTE ? `sueldo de ${MESN[+sumaMes(mk, -1).slice(5, 7) - 1]}` : etiqMesLargo(mk);
+}
+// Cuándo le devolvés algo que pagó otra persona: este período o los que siguen (nunca uno ya cerrado)
+const opcionesDevolver = (fecha) => {
+  const base = periodoDe(fecha || hoyISO());
+  const ini = idxMes(base) < idxMes(mesDeHoy()) ? mesDeHoy() : base;
+  return [0, 1, 2, 3].map((k) => sumaMes(ini, k));
+};
 // En Gastos, pct es siempre la parte de la otra persona. En el flujo, si pagó la otra persona,
 // pct es TU parte (lo que le debés). La cuenta es la misma en los dos sentidos.
 const pctAlFlujo = (g) => {
@@ -4346,6 +4356,7 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     monto: inicial?.monto ?? "",
     montoUsd: inicial?.montoUsd ?? "",
     pct: inicial?.pct != null ? Math.round(inicial.pct * 100) : 50,
+    devolverEn: inicial?.pagadoPor === "otro" && !inicial?.recurrente ? (inicial.mesInicio || "") : "",
     // Al editar, las cuotas que quedan salen de "hasta": si no, guardar lo borraba
     cuotasRestantes: (() => {
       if (!inicial?.recurrente || !inicial?.hasta) return "";
@@ -4392,9 +4403,9 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     // Un ingreso entra el día que lo cobrás: no tiene tarjeta ni ciclo
     // (por período de sueldo: lo del 28/11 en adelante ya es del período siguiente)
     if (f.tipo === "ingreso") return periodoDe(f.fecha || hoyISO());
-    if (f.pagadoPor === "otro") return periodoDe(f.fecha || hoyISO());
+    if (f.pagadoPor === "otro") return f.devolverEn || opcionesDevolver(f.fecha)[0];
     return mesDePago(f.fecha, f.medio, medios);
-  }, [f.fecha, f.medio, f.recurrente, f.mesInicio, f.pagadoPor, f.tipo, medios]);
+  }, [f.fecha, f.medio, f.recurrente, f.mesInicio, f.pagadoPor, f.tipo, f.devolverEn, medios]);
 
   // Estimados variables de ese mes que este gasto podría estar cubriendo
   const candidatos = useMemo(() => {
@@ -4681,9 +4692,22 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
         {!f.recurrente ? (
           <>
             <label className="lbl" style={{ marginTop: 16 }}>
-              {esIngreso ? "¿Cuándo la cobrás?" : f.pagadoPor === "otro" ? "Cuándo empezás a pagarle" : "Fecha de la compra"}
+              {esIngreso ? "¿Cuándo la cobrás?" : "Fecha de la compra"}
             </label>
             <input type="date" value={f.fecha || hoyISO()} onChange={(e) => set("fecha", e.target.value)} />
+
+            {!esIngreso && f.pagadoPor === "otro" && (
+              <>
+                <label className="lbl" style={{ marginTop: 16 }}>¿Cuándo se lo devolvés?</label>
+                <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                  {opcionesDevolver(f.fecha).map((mk, k) => (
+                    <button key={mk} className={"chip" + (mesPago === mk ? " on" : "")} onClick={() => set("devolverEn", mk)}>
+                      {k === 0 ? "Este sueldo" : nombreSueldo(mk).replace(/^s/, "S")}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             {esIngreso && mesPago && (
               <div style={{ marginTop: 14, padding: "11px 13px", background: T.verdeBg, borderRadius: 11,
@@ -4707,8 +4731,8 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
             </div>
             {mesPago && (
               <div style={{ marginTop: 14, padding: "11px 13px", background: T.ambarBg, borderRadius: 11, fontSize: 13.5, lineHeight: 1.5 }}>
-                {f.pagadoPor === "otro" ? "Le transferís desde " : "Primera cuota en "}
-                <b>{etiqMesLargo(mesPago)}</b>
+                {f.pagadoPor === "otro" ? "Se lo devolvés con el " : "Primera cuota en "}
+                <b>{f.pagadoPor === "otro" ? nombreSueldo(mesPago) : etiqMesLargo(mesPago)}</b>
                 {+f.cuotas > 1 && (
                   <> · cuota de <b>{plata((f.moneda === "USD" ? +f.montoUsd * 1550 : +f.monto) / +f.cuotas)}</b></>
                 )}
@@ -6900,6 +6924,8 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
   const [agregandoPersona, setAgregandoPersona] = useState(false);
   const [pct, setPct] = useState(ini.pct != null ? Math.round(ini.pct * 100) : 50);
   const [pagoOtro, setPagoOtro] = useState(ini.pagadoPor === "otro");
+  // Si pagó la otra persona: con qué pagó no importa, importa cuándo se lo devolvés
+  const [devolverEn, setDevolverEn] = useState(ini.devolverEn || "");
   const [nota, setNota] = useState(ini.nota || "");
   // Reintegro del banco: % con tope (o un fijo en el tope), a la caja de ahorro o al resumen
   const [devPct, setDevPct] = useState(ini.devPct ? String(ini.devPct) : "");
@@ -6925,8 +6951,12 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
     if (t === "000") return setMonto(monto && monto.length < 8 ? monto + "000" : monto);
     if (monto.length < 10) setMonto((monto === "0" ? "" : monto) + t);
   };
-  const esTarjeta = medio !== "efectivo";
   const quien = (agregandoPersona ? nuevaPersona.trim() : persona) || "";
+  const debo = !!quien && pagoOtro;
+  const opcDev = opcionesDevolver(fecha);
+  const devolverFinal = debo ? (opcDev.includes(devolverEn) || (devolverEn && idxMes(devolverEn) >= idxMes(opcDev[0]))
+    ? devolverEn : opcDev[0]) : "";
+  const esTarjeta = !debo && medio !== "efectivo";
   const parte = quien ? Math.round(n * (pct / 100)) : 0;
   const cuotasOk = esTarjeta ? cuotas : 1;
   const dPct = Math.min(100, +devPct || 0), dTope = +devTope || 0;
@@ -6938,16 +6968,17 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
     if (n <= 0) return;
     // Se parte de lo que ya tenía (origen, comprobante, Mercado Pago…) y se pisa lo que muestra el form
     const base = { ...ini };
-    ["cuotas", "persona", "pct", "pagadoPor", "nota", "catManual", "devPct", "devTope", "devMes", "devDestino", "sinMedio"]
+    ["cuotas", "persona", "pct", "pagadoPor", "nota", "catManual", "devPct", "devTope", "devMes", "devDestino", "sinMedio", "devolverEn"]
       .forEach((k) => { delete base[k]; });
     if (ini.sinMedio && medio === ini.medio) base.sinMedio = true;
     onGuardar({
       ...base,
       id: ini.id || "a" + Date.now(),
       fecha, monto: n, detalle: detalle.trim() || nomCat(catFinal),
-      medio, categoria: catFinal, ...(cat ? { catManual: true } : {}),
+      medio: debo ? "efectivo" : medio, categoria: catFinal, ...(cat ? { catManual: true } : {}),
       ...(cuotasOk > 1 ? { cuotas: cuotasOk } : {}),
       ...(quien ? { persona: quien, pct: pct / 100, pagadoPor: pagoOtro ? "otro" : "yo" } : {}),
+      ...(debo ? { devolverEn: devolverFinal } : {}),
       ...(nota.trim() ? { nota: nota.trim() } : {}),
       ...(hayDev ? { ...(dPct > 0 ? { devPct: dPct } : {}), ...(dTope > 0 ? { devTope: dTope } : {}),
                      devDestino: destinoDev, devMes: cuandoDev } : {}),
@@ -6966,9 +6997,9 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
 
   // Resumen de una línea debajo del monto
   const resumen = [
-    medioSel ? etiq(medioSel) : "",
+    !debo && medioSel ? etiq(medioSel) : "",
     cuotasOk > 1 && n > 0 ? `${cuotasOk} cuotas de ${plata(Math.round(n / cuotasOk))}` : "",
-    quien && n > 0 ? (pagoOtro ? `pagó ${quien}` : `${quien} te debe ${plata(parte)}`) : "",
+    quien && n > 0 ? (pagoOtro ? `pagó ${quien}, se lo devolvés con el ${nombreSueldo(devolverFinal)}` : `${quien} te debe ${plata(parte)}`) : "",
     hayDev && n > 0 ? `te devuelven ${plata(montoDev)}` : "",
   ].filter(Boolean).join(" · ");
 
@@ -7031,14 +7062,18 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
           <span style={{ flex: "0 0 18px" }} />
         </div>
 
-        <div style={rotulo}>Con qué</div>
-        <div className="scroll" style={fila}>
-          {medios.map((m) => (
-            <button key={m.id} className={"chip sm" + (medio === m.id ? " on" : "")}
-              onClick={() => setMedio(m.id)} style={{ flex: "0 0 auto" }}>{etiq(m)}</button>
-          ))}
-          <span style={{ flex: "0 0 18px" }} />
-        </div>
+        {!debo && (
+          <>
+            <div style={rotulo}>Con qué</div>
+            <div className="scroll" style={fila}>
+              {medios.map((m) => (
+                <button key={m.id} className={"chip sm" + (medio === m.id ? " on" : "")}
+                  onClick={() => setMedio(m.id)} style={{ flex: "0 0 auto" }}>{etiq(m)}</button>
+              ))}
+              <span style={{ flex: "0 0 18px" }} />
+            </div>
+          </>
+        )}
 
         <div style={rotulo}>Cuándo</div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -7054,7 +7089,7 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
 
         <div style={{ marginTop: 18 }}>
           {opcion("comp", "Compartido",
-            quien ? (pagoOtro ? `Pagó ${quien}` : `${quien} · ${pct}%`) : "Solo mío", !!quien,
+            quien ? (pagoOtro ? `Pagó ${quien} · ${nombreSueldo(devolverFinal)}` : `${quien} · ${pct}%`) : "Solo mío", !!quien,
             <>
               <div className="scroll" style={fila}>
                 <button className={"chip sm" + (!quien ? " on" : "")} style={{ flex: "0 0 auto" }}
@@ -7089,6 +7124,19 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
                     <button className={"chip sm" + (!pagoOtro ? " on" : "")} onClick={() => setPagoOtro(false)}>Pagué yo</button>
                     <button className={"chip sm" + (pagoOtro ? " on" : "")} onClick={() => setPagoOtro(true)}>Pagó {quien}</button>
                   </div>
+                  {pagoOtro && (
+                    <div style={{ marginTop: 10 }}>
+                      <div style={{ fontSize: 12.5, color: T.suave, marginBottom: 6 }}>¿Cuándo se lo devolvés?</div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {opcDev.map((mk, k) => (
+                          <button key={mk} className={"chip sm" + (devolverFinal === mk ? " on" : "")}
+                            onClick={() => setDevolverEn(mk)}>
+                            {k === 0 ? "Este sueldo" : nombreSueldo(mk).replace(/^s/, "S")}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </>)}
@@ -7935,7 +7983,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
                         ? ` · reintegro ${+g.devPct > 0 ? g.devPct + "%" : corta(+g.devTope)}` : ""}
                       {g.origen === "siri" ? " · por Siri" : ""}
                       {g.persona ? (g.pagadoPor === "otro"
-                        ? ` · pagó ${g.persona}`
+                        ? ` · pagó ${g.persona}${!g.mov && g.devolverEn ? `, se lo devolvés con el ${nombreSueldo(g.devolverEn)}` : ""}`
                         : ` · ${g.persona} te debe ${corta((+g.monto || 0) * (+g.pct || 0))}`) : ""}
                     </span>
                   </span>
@@ -10844,10 +10892,13 @@ export default function App() {
       const id = "m" + g.id;
       const cuotas = Math.max(1, +g.cuotas || 1);
       const efvo = (g.medio || "efectivo") === "efectivo";
-      const mk = mesDePago(g.fecha, g.medio || "efectivo", medios);
+      // Lo que pagó otra persona va al período en que elegiste devolvérselo (no a su tarjeta)
+      const mk = g.pagadoPor === "otro"
+        ? (g.devolverEn && idxMes(g.devolverEn) >= idxMes(periodoDe(g.fecha)) ? g.devolverEn : periodoDe(g.fecha))
+        : mesDePago(g.fecha, g.medio || "efectivo", medios);
       nuevos.push({
         id, tipo: "gasto", detalle: g.detalle, monto: Math.round(+g.monto || 0), moneda: "ARS",
-        medio: g.medio || "efectivo", cuotas, fecha: g.fecha, mesInicio: mk,
+        medio: g.pagadoPor === "otro" ? "efectivo" : g.medio || "efectivo", cuotas, fecha: g.fecha, mesInicio: mk,
         categoria: g.categoria || "Otros", recurrente: false,
         pagadoPor: g.pagadoPor === "otro" ? "otro" : "yo",
         ...(g.persona ? { persona: g.persona, pct: pctAlFlujo(g) } : {}),
