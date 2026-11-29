@@ -2893,7 +2893,11 @@ function aplicarResumenImportado(cfg, movs, medios, d) {
   // Gastos: lo que anotaste y ahora vino en el resumen queda en el flujo; lo que no anotaste se suma
   const anot = (cfg.anotador || []).map((g) => {
     if (vincular[g.id]) return { ...g, mov: vincular[g.id] };
-    if (g.mov && relink[g.mov]) return { ...g, mov: relink[g.mov] };
+    if (g.mov && relink[g.mov]) {
+      // Ya vino en el resumen: desde acá manda el resumen, no lo que anotaste
+      const { autoFlujo, firma, ...resto } = g;
+      return { ...resto, mov: relink[g.mov] };
+    }
     return g;
   });
   if (aGastos.length || Object.keys(vincular).length || Object.keys(relink).length)
@@ -7610,7 +7614,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
              saldoHoy: Math.round((cfg.saldoHoy || 0) + (viejo ? +viejo.restoCaja || 0 : 0)) });
   };
   const abrir = (g) => {
-    if (g.mov) { setAviso(`"${g.detalle}" ya está en el flujo: cambialo (también la categoría) desde Movimientos.`); return; }
+    if (g.mov && !g.autoFlujo) { setAviso(`"${g.detalle}" ya está en el flujo: cambialo (también la categoría) desde Movimientos.`); return; }
     setAviso(""); setAlta(g);
   };
 
@@ -10538,6 +10542,110 @@ function aplicarCambiosPaquete(cfg, movs, medios, p, fecha) {
   return { c, m, log, ok };
 }
 
+// Un gasto de Gastos (anotador) convertido en movimiento del flujo
+function movDeAnotado(g, medios) {
+  const id = g.mov || "m" + g.id;
+  const otro = g.pagadoPor === "otro";
+  // Lo que pagó otra persona va al período en que elegiste devolvérselo (no a su tarjeta)
+  const mk = otro
+    ? (g.devolverEn && idxMes(g.devolverEn) >= idxMes(periodoDe(g.fecha)) ? g.devolverEn : periodoDe(g.fecha))
+    : mesDePago(g.fecha, g.medio || "efectivo", medios);
+  const mv = {
+    id, tipo: "gasto", detalle: g.detalle, monto: Math.round(+g.monto || 0), moneda: "ARS",
+    medio: otro ? "efectivo" : g.medio || "efectivo", cuotas: Math.max(1, +g.cuotas || 1), fecha: g.fecha, mesInicio: mk,
+    categoria: g.categoria || "Otros", recurrente: false,
+    pagadoPor: otro ? "otro" : "yo",
+    ...(g.persona ? { persona: g.persona, pct: pctAlFlujo(g) } : {}),
+    ...(g.nota ? { nota: g.nota } : {}), desdeAnotador: g.id,
+    ...(!otro && (+g.devPct > 0 || +g.devTope > 0)
+      ? { ...(+g.devPct > 0 ? { devPct: +g.devPct } : {}), ...(+g.devTope > 0 ? { devTope: +g.devTope } : {}),
+          devDestino: g.devDestino === "tarjeta" && (g.medio || "efectivo") !== "efectivo" ? "tarjeta" : "caja",
+          devMes: g.devMes === "siguiente" ? "siguiente" : g.devMes === "mismo" ? "mismo" : undefined } : {}),
+  };
+  // Efectivo/débito que pusiste vos: ya salió de la caja al anotarlo, entra como pagado
+  const yaPagado = (g.medio || "efectivo") === "efectivo" && !otro;
+  return { mv, mk, yaPagado };
+}
+
+// Pasa gastos del anotador al flujo. Efectivo/débito: entra como gasto YA pagado del período
+// (la caja ya bajó al anotarlo). Tarjeta: va a su resumen. Compartidos: generan la cuenta con esa persona.
+function liquidarGastos(cfg, movs, medios, ids) {
+  const set = new Set(ids);
+  const aj = { ...(cfg.ajustes || {}) }, ap = { ...(cfg.aplicados || {}) };
+  const nuevos = [];
+  const lista = (cfg.anotador || []).map((g) => {
+    if (!set.has(g.id) || g.mov) return g;
+    const { mv, mk, yaPagado } = movDeAnotado(g, medios);
+    nuevos.push(mv);
+    if (yaPagado) {
+      aj[mk] = { ...(aj[mk] || {}), [mv.id]: 0 };
+      ap[mk] = { ...(ap[mk] || {}), [mv.id]: { usd: 0, pesos: 0 } };
+    }
+    return { ...g, mov: mv.id };
+  });
+  if (!nuevos.length) return null;
+  return { c: { ...cfg, anotador: lista, ajustes: aj, aplicados: ap, desdeMes: null }, m: [...movs, ...nuevos], n: nuevos.length };
+}
+
+// Lo compartido (con una persona) que anotás en Gastos va solo al flujo: así aparece enseguida en
+// Personas. Si después lo editás o lo borrás en Gastos, el movimiento lo sigue (autoFlujo).
+// Si lo cambiás desde el flujo, manda lo del flujo hasta que lo vuelvas a tocar en Gastos (firma).
+const firmaAnotado = (g) => JSON.stringify([g.fecha, g.monto, g.detalle, g.medio, g.categoria, g.cuotas, g.persona,
+  g.pct, g.pagadoPor, g.devolverEn, g.nota, g.devPct, g.devTope, g.devDestino, g.devMes]);
+function sincronizarCompartidos(cfg, movs, medios) {
+  const anot = cfg.anotador || [];
+  let m = movs, cambio = false;
+  const aj = { ...(cfg.ajustes || {}) }, ap = { ...(cfg.aplicados || {}) };
+  const sacarMarcas = (id) => {
+    Object.keys(aj).forEach((k) => { if (aj[k] && id in aj[k]) { aj[k] = { ...aj[k] }; delete aj[k][id]; } });
+    Object.keys(ap).forEach((k) => { if (ap[k] && id in ap[k]) { ap[k] = { ...ap[k] }; delete ap[k][id]; } });
+  };
+  const ponerMarcas = (id, mk) => {
+    aj[mk] = { ...(aj[mk] || {}), [id]: 0 };
+    ap[mk] = { ...(ap[mk] || {}), [id]: { usd: 0, pesos: 0 } };
+  };
+  const lista = anot.map((g) => {
+    const vale = g.persona && !g.sinAnotar && +g.monto > 0 && g.fecha;
+    if (!g.mov && vale) {
+      const { mv, mk, yaPagado } = movDeAnotado(g, medios);
+      if (m.some((x) => x.id === mv.id)) return g;
+      m = [...m, { ...mv, autoFlujo: true }];
+      if (yaPagado) ponerMarcas(mv.id, mk);
+      cambio = true;
+      return { ...g, mov: mv.id, autoFlujo: true, firma: firmaAnotado(g) };
+    }
+    if (!g.autoFlujo || !g.mov) return g;
+    if (!vale) {
+      // Le sacaste la persona: vuelve a ser un gasto suelto de Gastos
+      m = m.filter((x) => x.id !== g.mov);
+      sacarMarcas(g.mov);
+      cambio = true;
+      const { mov, autoFlujo, firma, ...resto } = g;
+      return resto;
+    }
+    const f = firmaAnotado(g);
+    if (f === g.firma && m.some((x) => x.id === g.mov)) return g;
+    const { mv, mk, yaPagado } = movDeAnotado(g, medios);
+    const i = m.findIndex((x) => x.id === g.mov);
+    m = i >= 0 ? m.map((x, j) => (j === i ? { ...x, ...mv, autoFlujo: true } : x)) : [...m, { ...mv, autoFlujo: true }];
+    sacarMarcas(mv.id);
+    if (yaPagado) ponerMarcas(mv.id, mk);
+    cambio = true;
+    return { ...g, firma: f };
+  });
+  // Borrados en Gastos: se van también del flujo
+  const vivos = new Set(lista.map((g) => g.id));
+  const huerf = m.filter((x) => x.autoFlujo && x.desdeAnotador && !vivos.has(x.desdeAnotador));
+  if (huerf.length) {
+    const ids = new Set(huerf.map((x) => x.id));
+    m = m.filter((x) => !ids.has(x.id));
+    ids.forEach(sacarMarcas);
+    cambio = true;
+  }
+  if (!cambio) return null;
+  return { c: { ...cfg, anotador: lista, ajustes: aj, aplicados: ap, desdeMes: null }, m };
+}
+
 const CFG_INI = { saldoHoy: 0, reservasUsd: 0, tcAuto: true, tcFuente: 'blue', tcLado: 'compra', tc: 1550, sellos: 0.012, ajuste: 0, horizonte: 6, diaCobro: 28, nombre: '', inversiones: [], resumenes: {}, confirmados: {}, ritmoBase: null, desdeMes: null, ajustes: {}, aplicados: {}, medios: null, revisadas: {}, escenarios: [], simulaciones: [], planes: [], anotador: [] };
 
 export default function App() {
@@ -10884,43 +10992,20 @@ export default function App() {
   // Pasa gastos del anotador al flujo. Efectivo/débito: entra como gasto YA pagado del período
   // (la caja ya bajó al anotarlo). Tarjeta: va a su resumen. Compartidos: generan la cuenta con esa persona.
   const liquidarAnotador = (ids) => {
-    const set = new Set(ids);
-    const aj = { ...(cfg.ajustes || {}) }, ap = { ...(cfg.aplicados || {}) };
-    const nuevos = [];
-    const lista = (cfg.anotador || []).map((g) => {
-      if (!set.has(g.id) || g.mov) return g;
-      const id = "m" + g.id;
-      const cuotas = Math.max(1, +g.cuotas || 1);
-      const efvo = (g.medio || "efectivo") === "efectivo";
-      // Lo que pagó otra persona va al período en que elegiste devolvérselo (no a su tarjeta)
-      const mk = g.pagadoPor === "otro"
-        ? (g.devolverEn && idxMes(g.devolverEn) >= idxMes(periodoDe(g.fecha)) ? g.devolverEn : periodoDe(g.fecha))
-        : mesDePago(g.fecha, g.medio || "efectivo", medios);
-      nuevos.push({
-        id, tipo: "gasto", detalle: g.detalle, monto: Math.round(+g.monto || 0), moneda: "ARS",
-        medio: g.pagadoPor === "otro" ? "efectivo" : g.medio || "efectivo", cuotas, fecha: g.fecha, mesInicio: mk,
-        categoria: g.categoria || "Otros", recurrente: false,
-        pagadoPor: g.pagadoPor === "otro" ? "otro" : "yo",
-        ...(g.persona ? { persona: g.persona, pct: pctAlFlujo(g) } : {}),
-        ...(g.nota ? { nota: g.nota } : {}), desdeAnotador: g.id,
-        ...(g.pagadoPor !== "otro" && (+g.devPct > 0 || +g.devTope > 0)
-          ? { ...(+g.devPct > 0 ? { devPct: +g.devPct } : {}), ...(+g.devTope > 0 ? { devTope: +g.devTope } : {}),
-              devDestino: g.devDestino === "tarjeta" && (g.medio || "efectivo") !== "efectivo" ? "tarjeta" : "caja",
-              devMes: g.devMes === "siguiente" ? "siguiente" : g.devMes === "mismo" ? "mismo" : undefined } : {}),
-      });
-      if (efvo && g.pagadoPor !== "otro") {
-        // Ya salió de la caja: queda saldado sin volver a mover el saldo
-        aj[mk] = { ...(aj[mk] || {}), [id]: 0 };
-        ap[mk] = { ...(ap[mk] || {}), [id]: { usd: 0, pesos: 0 } };
-      }
-      return { ...g, mov: id };
-    });
-    if (!nuevos.length) return;
-    marcarUndo("la liquidación de " + nuevos.length + " gastos");
-    const c = { ...cfg, anotador: lista, ajustes: aj, aplicados: ap, desdeMes: null };
-    const m = [...movs, ...nuevos];
-    setMovs(m); setCfgRaw(c); persistir(c, m);
+    const r = liquidarGastos(cfg, movs, medios, ids);
+    if (!r) return;
+    marcarUndo("la liquidación de " + r.n + " gastos");
+    setMovs(r.m); setCfgRaw(r.c); persistir(r.c, r.m);
   };
+
+  // Lo compartido que anotás en Gastos pasa solo al flujo (y a Personas), y se mantiene al día
+  // si lo editás o lo borrás desde Gastos.
+  useEffect(() => {
+    if (cargando || soloLectura.current) return;
+    const r = sincronizarCompartidos(cfg, movs, medios);
+    if (!r) return;
+    setMovs(r.m); setCfgRaw(r.c); persistir(r.c, r.m);
+  }, [cfg, movs, medios, cargando, persistir]);
 
   // Foto del estado anterior. Una sola: alcanza para arrepentirse del último toque.
   const marcarUndo = (que) => setUndo({ cfg, movs, que });

@@ -31,6 +31,8 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
 - **Préstamos** pueden ajustar por `fija`, `inflacion` o `sueldo` (`mv.ajustaPor`).
 - **Anotador de gastos** (pestaña "Gastos", `cfg.anotador`): libreta del día a día por fecha de compra.
   Es independiente: no toca `movs` ni la proyección. La lista completa del flujo (Movimientos) se abre desde ahí.
+  Excepción: lo compartido con una persona pasa solo al flujo (`sincronizarCompartidos`, `autoFlujo` + `firma`) para que se vea en Personas;
+  editarlo o borrarlo en Gastos actualiza el movimiento. Si después viene en un resumen importado, manda el resumen.
 - **Saldo vivo**: anotar un gasto en efectivo/débito baja `saldoHoy` en el momento (`restoCaja` guarda cuánto, para revertir).
   "Ajustar con el banco" pone el saldo real y la diferencia queda como "Gastos sin anotar" (`sinAnotar`).
 - **Reintegros en Gastos**: el gasto del anotador puede llevar `devPct`/`devTope`/`devDestino` ("tarjeta" o "caja")/`devMes`. Liquidar e importar resumen
