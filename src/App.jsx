@@ -243,6 +243,12 @@ const mesAltaDeId = (id) => {
   return periodoDe(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
 };
 const hoyISO = () => fechaLocal();
+// En Gastos, pct es siempre la parte de la otra persona. En el flujo, si pagó la otra persona,
+// pct es TU parte (lo que le debés). La cuenta es la misma en los dos sentidos.
+const pctAlFlujo = (g) => {
+  const p = Math.min(1, Math.max(0, isFinite(+g.pct) ? +g.pct : 0.5));
+  return g.pagadoPor === "otro" ? Math.round((1 - p) * 10000) / 10000 : p;
+};
 
 const plata = (n, d = 0) =>
   (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("es-AR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -1121,7 +1127,7 @@ function devolucionDe(mv, tc, medios, mk) {
     // Si cae en la caja, el reloj es el DÍA DE LA COMPRA. Si cae en el resumen,
     // es el mes en que se paga esa tarjeta: son dos momentos distintos.
     const ref = aCaja
-      ? ((mv.fecha || mv.fechaCompra || "").slice(0, 7) || mv.mesInicio)
+      ? ((mv.fecha || mv.fechaCompra) ? periodoDe(String(mv.fecha || mv.fechaCompra).slice(0, 10)) : mv.mesInicio)
       : mv.mesInicio;
     if (!ref || !/^\d{4}-\d{2}$/.test(ref) || distMes(ref, mo) !== 0) return 0;
     // Se calcula sobre el TOTAL de la compra y se acredita una sola vez
@@ -4384,8 +4390,9 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     if (f.recurrente) return null;
     if (f.mesInicio && !f.fecha) return f.mesInicio;
     // Un ingreso entra el día que lo cobrás: no tiene tarjeta ni ciclo
-    if (f.tipo === "ingreso") return (f.fecha || hoyISO()).slice(0, 7);
-    if (f.pagadoPor === "otro") return (f.fecha || hoyISO()).slice(0, 7);
+    // (por período de sueldo: lo del 28/11 en adelante ya es del período siguiente)
+    if (f.tipo === "ingreso") return periodoDe(f.fecha || hoyISO());
+    if (f.pagadoPor === "otro") return periodoDe(f.fecha || hoyISO());
     return mesDePago(f.fecha, f.medio, medios);
   }, [f.fecha, f.medio, f.recurrente, f.mesInicio, f.pagadoPor, f.tipo, medios]);
 
@@ -4915,7 +4922,7 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
           const hay = pct > 0 || tope > 0;
           const aCajaTop = (f.devDestino || "caja") !== "tarjeta";
           // A la caja entra el día de la compra; al resumen, en el mes que lo pagás
-          const mesRef = aCajaTop ? (f.fecha || hoyISO()).slice(0, 7) : mesPago;
+          const mesRef = aCajaTop ? periodoDe(f.fecha || hoyISO()) : mesPago;
           const mesDev = mesRef ? (f.devMes === "siguiente" ? sumaMes(mesRef, 1) : mesRef) : null;
           return (
             <>
@@ -7635,7 +7642,7 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
       return { id: "a" + mv.id, origen: mv.id, mov: mv.id, fecha: String(mv.fechaCompra || mv.fecha).slice(0, 10),
                monto: Math.round(m), detalle: mv.detalle || "Gasto", medio: mv.medio || "efectivo",
                categoria: mv.categoria || adivinarCategoria(mv.detalle || ""),
-               ...(mv.persona ? { persona: mv.persona, pct: isFinite(+mv.pct) ? +mv.pct : 0.5,
+               ...(mv.persona ? { persona: mv.persona, pct: isFinite(+mv.pct) ? pctAlFlujo(mv) : 0.5,
                                   pagadoPor: mv.pagadoPor === "otro" ? "otro" : "yo" } : {}) };
     }).filter((g) => g.monto > 0);
     if (nuevos.length) guardarLista([...lista, ...nuevos]);
@@ -10647,6 +10654,15 @@ export default function App() {
         const alta = mesAltaDeId(m.id);
         return alta ? { ...m, desde: alta } : m;
       });
+      // Gastos que pagó otra persona cargados desde el día de cobro: quedaban en el mes calendario
+      // (un período ya cerrado) y no aparecían nunca. Pasan al período que les toca.
+      movsN = movsN.map((m) => {
+        if (m.pagadoPor !== "otro" || m.recurrente || !m.fecha || !m.mesInicio) return m;
+        const f = String(m.fecha).slice(0, 10);
+        if (m.mesInicio !== f.slice(0, 7)) return m;
+        const p = periodoDe(f);
+        return p !== m.mesInicio && idxMes(p) >= idxMes(mk) ? { ...m, mesInicio: p } : m;
+      });
       // Ciclos repetidos de las tarjetas: uno por cierre
       if (Array.isArray(c.medios)) c.medios = c.medios.map(normalizarCiclos);
       // Fechas de tarjeta que se perdieron: se rearman para los meses con resumen importado
@@ -10834,7 +10850,7 @@ export default function App() {
         medio: g.medio || "efectivo", cuotas, fecha: g.fecha, mesInicio: mk,
         categoria: g.categoria || "Otros", recurrente: false,
         pagadoPor: g.pagadoPor === "otro" ? "otro" : "yo",
-        ...(g.persona ? { persona: g.persona, pct: +g.pct || 0 } : {}),
+        ...(g.persona ? { persona: g.persona, pct: pctAlFlujo(g) } : {}),
         ...(g.nota ? { nota: g.nota } : {}), desdeAnotador: g.id,
         ...(g.pagadoPor !== "otro" && (+g.devPct > 0 || +g.devTope > 0)
           ? { ...(+g.devPct > 0 ? { devPct: +g.devPct } : {}), ...(+g.devTope > 0 ? { devTope: +g.devTope } : {}),
