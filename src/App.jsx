@@ -4361,6 +4361,8 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     manual: true,
     paraMes: "mismo",
     ...inicial,
+    // Lo importado de un resumen trae la fecha en fechaCompra: sin esto se tomaba la de hoy
+    fecha: String(inicial?.fecha || inicial?.fechaCompra || hoyISO()).slice(0, 10),
     monto: inicial?.monto ?? "",
     montoUsd: inicial?.montoUsd ?? "",
     pct: inicial?.pct != null ? Math.round(inicial.pct * 100) : 50,
@@ -4405,6 +4407,10 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
   const noAlcanza = disponible != null && cae === mesDeHoy() && saleAhora > disponible;
 
   const esIngreso = f.tipo === "ingreso";
+  // Al editar algo que ya está en el flujo (por ejemplo, ponerle una persona a una compra del resumen),
+  // si no cambiaste ni la fecha ni el medio, sigue en el mes en que estaba: no se recalcula.
+  const original = useRef({ fecha: String(inicial?.fecha || inicial?.fechaCompra || "").slice(0, 10),
+                            medio: inicial?.medio, mesInicio: inicial?.mesInicio });
   const mesPago = useMemo(() => {
     if (f.recurrente) return null;
     if (f.mesInicio && !f.fecha) return f.mesInicio;
@@ -4412,8 +4418,10 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     // (por período de sueldo: lo del 28/11 en adelante ya es del período siguiente)
     if (f.tipo === "ingreso") return periodoDe(f.fecha || hoyISO());
     if (f.pagadoPor === "otro") return f.devolverEn || opcionesDevolver(f.fecha)[0];
+    const o = original.current;
+    if (!esNuevo && o.mesInicio && f.fecha === o.fecha && f.medio === o.medio) return o.mesInicio;
     return mesDePago(f.fecha, f.medio, medios);
-  }, [f.fecha, f.medio, f.recurrente, f.mesInicio, f.pagadoPor, f.tipo, f.devolverEn, medios]);
+  }, [f.fecha, f.medio, f.recurrente, f.mesInicio, f.pagadoPor, f.tipo, f.devolverEn, medios, esNuevo]);
 
   // Estimados variables de ese mes que este gasto podría estar cubriendo
   const candidatos = useMemo(() => {
