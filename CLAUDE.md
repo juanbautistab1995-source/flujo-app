@@ -57,6 +57,8 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
   (no cambian el saldo). Si ya hay un resumen más nuevo de esa tarjeta, no se pisan las fechas siguientes ni tasa/deuda.
   Las compras nuevas del ciclo (cuota 1, sin impuestos) se cruzan con Gastos: lo anotado queda vinculado (`mov`) y le pasa
   persona/categoría al movimiento; lo no anotado se suma a Gastos ya en el flujo. En Gastos, lo que está en el flujo muestra la categoría del movimiento.
+  Un cargo del resumen que es un fijo tuyo (mismo medio, monto ±2% o mismo nombre ±25%: `fijoParecido`) hereda del fijo persona/pct/categoría/nombre (`deFijo`);
+  la carga lo aplica también a lo ya importado de este sueldo en adelante. Importar guarda cfg y movs juntos (si no, se perdían las compras al recargar).
 - **Mercado Pago** (`api/mp.js`, función de Vercel, solo lectura): sugiere en Gastos los pagos hechos desde la cuenta.
   La clave va en Vercel (`MP_ACCESS_TOKEN`) y solo responde al dueño (`MP_OWNER_UID`); nunca en el código ni en el chat.
   `sugerenciasMP` no repite lo ya anotado ni lo descartado (`cfg.mpVistos`).

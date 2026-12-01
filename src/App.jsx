@@ -2971,6 +2971,28 @@ function planGastosResumen(res, medio, sel, anotador, tc) {
 const diasEntre = (a, b) => (a && b) ? Math.abs((new Date(a + "T12:00:00") - new Date(b + "T12:00:00")) / 86400000) : 99;
 const palabrasBusca = (t) => normBusca(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
+// ¿Esta compra real del resumen es el cargo de un fijo tuyo? Mismo medio y monto casi igual,
+// o el mismo nombre con un monto parecido. Sirve para que el cargo real herede con quién lo
+// compartís, la categoría y el nombre (ej. "Federación Patronal (de Betty)", Betty 100%).
+function fijoParecido(movs, medio, mk, pesos, texto) {
+  if (!(pesos > 0) || !medio) return null;
+  const pa = palabrasBusca(texto || "");
+  let mejor = null, pm = -Infinity;
+  (movs || []).forEach((f) => {
+    if (!f || !f.recurrente || f.tipo !== "gasto" || f.medio !== medio || f.moneda === "USD") return;
+    if (mk && f.hasta && idxMes(mk) > idxMes(f.hasta) + 1) return;
+    if (mk && f.desde && idxMes(mk) < idxMes(f.desde)) return;
+    const base = +f.monto || 0;
+    if (!(base > 0)) return;
+    const dif = Math.abs(base - pesos) / base;
+    const nombre = palabrasBusca(f.detalle || "").some((w) => pa.some((q) => q.includes(w) || w.includes(q)));
+    if (!(dif <= 0.02 || (nombre && dif <= 0.25))) return;
+    const pts = (dif <= 0.02 ? 3 : 0) + (nombre ? 2 : 0) - dif;
+    if (pts > pm) { pm = pts; mejor = f; }
+  });
+  return mejor;
+}
+
 function ImportarResumen({ medios, movs, anotador = [], aprendido = {}, resumenes = {}, tc = 0, onImportar, onCerrar }) {
   const [etapa, setEtapa] = useState("elegir");   // elegir | leyendo | revisar
   const [error, setError] = useState("");
@@ -3118,6 +3140,15 @@ function ImportarResumen({ medios, movs, anotador = [], aprendido = {}, resumene
       }
       // Lo que anotaste en Gastos: le pasa con quién lo compartiste, la categoría y el nombre
       const ag = !viejo && anotPorLinea[i];
+      // Si es el cargo de un fijo tuyo (un seguro, un servicio), hereda del fijo
+      const fijo = !viejo && !m.montoUsd && (m.cuota || 1) === 1 && (m.cuotas || 1) === 1
+        ? fijoParecido(movs, medio, mesPago, +m.monto || 0, m.detalle + " " + limpiarComercio(m.detalle)) : null;
+      const deFijo = fijo ? {
+        ...(fijo.persona ? { persona: fijo.persona, pct: fijo.pct } : {}),
+        ...(fijo.categoria ? { categoria: fijo.categoria } : {}),
+        ...(fijo.detalle ? { detalle: fijo.detalle } : {}),
+        deFijo: fijo.id,
+      } : {};
       const deGastos = ag ? {
         ...(ag.persona ? { persona: ag.persona, pct: isFinite(+ag.pct) ? +ag.pct : 0.5 } : {}),
         ...(ag.categoria ? { categoria: ag.categoria } : {}),
@@ -3154,6 +3185,7 @@ function ImportarResumen({ medios, movs, anotador = [], aprendido = {}, resumene
         recurrente: false, pagadoPor: "yo",
         // Bonificación del comercio sobre una compra en cuotas: reintegro único en este resumen
         ...(m.bonif ? { devTope: Math.round(m.bonif), devDestino: "tarjeta", devMes: "mismo" } : {}),
+        ...deFijo,
         ...deGastos,
         ...hereda,
       };
@@ -8555,6 +8587,9 @@ function Movimientos({ movs, medios, cfg, onEditar, onBorrarVarios }) {
       p.push(m.meses?.length ? `solo ${m.meses.map((i) => MESN[i - 1]).join(", ")}` : "todos los meses");
       if (m.auto === false) p.push(m.manual === false ? "varía" : "estimado, desde el mes que viene");
       if (m.hasta) p.push(`hasta ${etiqMes(m.hasta)}`);
+      // Este sueldo ya vino el resumen de esa tarjeta: cuenta el cargo real, no este estimado
+      if (m.medio && m.medio !== "efectivo" && cfg && (cfg.resumenes || {})[m.medio + "|" + mesDeHoy()])
+        p.push("este sueldo ya está en el resumen");
     }
     else if ((m.cuotas || 1) > 1) p.push(`${m.cuotas} cuotas desde ${etiqMes(m.mesInicio)}`);
     else p.push(etiqMes(m.mesInicio));
@@ -11354,6 +11389,22 @@ export default function App() {
         const alta = mesAltaDeId(m.id);
         return alta ? { ...m, desde: alta } : m;
       });
+      // Cargos reales del resumen (de este sueldo en adelante) que son un fijo compartido, por ejemplo el
+      // seguro de Betty: heredan la persona del fijo. Si no, el mes del resumen la app creía que nadie te debía nada.
+      {
+        const conPersona = {};
+        movsN = movsN.map((m) => {
+          if (!m || !String(m.id).startsWith("imp") || m.recurrente || m.persona || m.deFijo || m.moneda === "USD"
+            || (m.cuotas || 1) !== 1 || !m.mesInicio || idxMes(m.mesInicio) < idxMes(mk)) return m;
+          const f = fijoParecido(movsN, m.medio, m.mesInicio, +m.monto || 0, (m.detalleOrig || "") + " " + (m.detalle || ""));
+          if (!f || !f.persona) return m;
+          conPersona[m.id] = { persona: f.persona, pct: f.pct };
+          return { ...m, persona: f.persona, pct: f.pct, deFijo: f.id, ...(f.detalle ? { detalle: f.detalle } : {}) };
+        });
+        if (Object.keys(conPersona).length && Array.isArray(c.anotador))
+          c.anotador = c.anotador.map((g) => (g.mov && conPersona[g.mov] && !g.persona
+            ? { ...g, ...conPersona[g.mov], pagadoPor: "yo" } : g));
+      }
       // Gastos que pagó otra persona cargados desde el día de cobro: quedaban en el mes calendario
       // (un período ya cerrado) y no aparecían nunca. Pasan al período que les toca.
       movsN = movsN.map((m) => {
