@@ -11952,7 +11952,7 @@ export default function App() {
       )}
       {verCompartir && (
         <Compartir sesion={sesion} medios={medios}
-          onListo={(m) => { setMovs([...movs, m]); refrescarDeudas(); }}
+          onListo={(m) => { setM([...movs, m]); refrescarDeudas(); }}
           onCerrar={() => setVerCompartir(false)} />
       )}
       {verReporte && (
@@ -11970,8 +11970,10 @@ export default function App() {
             marcarUndo("la importación del resumen");
             // Todo en UN solo cambio de configuración: si se guardan por separado, el segundo pisa al primero
             const r = aplicarResumenImportado(cfg, movs, medios, datos);
-            setMovs(r.movs);
-            setCfg(r.cfg);
+            // Movimientos y configuración se guardan JUNTOS. Antes setCfg guardaba la config nueva con los
+            // movimientos viejos: en pantalla se veía bien, pero al recargar se perdían las compras importadas.
+            const limpio = { ...r.cfg, desdeMes: null };
+            setMovs(r.movs); setCfgRaw(limpio); persistir(limpio, r.movs);
           }}
           onCerrar={() => setVerImportar(false)} />
       )}
