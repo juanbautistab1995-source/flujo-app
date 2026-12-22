@@ -5583,7 +5583,7 @@ function TarjetaDetalle({ medio, f, filas, mesAct, onPagarVarios, onImportar, on
                 <span style={{ display: "block", fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.mv.detalle}</span>
                 <span style={{ display: "block", fontSize: 12, color: T.suave }}>
                   {[(x.mv.fechaCompra || x.mv.fecha) ? dd(x.mv.fechaCompra || x.mv.fecha) : "", x.mv.recurrente ? "fijo" : "",
-                    x.cuota && (+x.mv.cuotas || 1) > 1 ? `cuota ${x.cuota}` : "", x.estimado ? "estimado" : "", x.mv.persona ? `con ${x.mv.persona}` : ""].filter(Boolean).join(" · ")}
+                    x.cuota && (+x.mv.cuotas || 1) > 1 ? `cuota ${x.cuota}/${x.mv.cuotas}` : "", x.estimado ? "estimado" : "", x.mv.persona ? `con ${x.mv.persona}` : ""].filter(Boolean).join(" · ")}
                 </span>
               </span>
               <span className="num" style={{ fontSize: 14, fontWeight: 600 }}>{plata(x.monto)}</span>
@@ -5678,7 +5678,7 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
             )}
             {open && (
               <div style={{ padding: "0 0 10px 44px" }}>
-                {[...r.items.map((x) => ({ det: x.mv.detalle + (x.cuota ? ` · ${x.cuota}` : ""), monto: x.monto, est: x.estimado })),
+                {[...r.items.map((x) => ({ det: x.mv.detalle + (x.cuota && (+x.mv.cuotas || 1) > 1 ? ` · ${x.cuota}/${x.mv.cuotas}` : ""), monto: x.monto, est: x.estimado })),
                   ...(r.extra || [])].slice(0, 40).map((x, i) => (
                   <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5, padding: "3px 0" }}>
                     <span style={{ color: T.suave, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
