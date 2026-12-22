@@ -5454,6 +5454,19 @@ function NavSueldo({ mk, diaCobro, antes, despues, estado, onCambiar, onLista })
 }
 
 // Un sueldo que no es el de hoy: los que vienen dicen con cuánto llegás; los que pasaron, cuánto sobró
+// Cada sueldo tiene dos números y se llaman siempre igual:
+// "para gastar" = lo que podés gastar en ese sueldo (lo que te sobra + tu día a día estimado en efectivo)
+// "te sobra"    = lo que queda al final si gastás ese estimado (el saldo del período)
+function estimadoDiaADia(f) {
+  if (!f) return 0;
+  return f.items.filter((x) => esEstimacion(x.mv) && x.monto > 0 && !x.ingreso && !x.devolucion
+    && (x.mv.medio || "efectivo") === "efectivo").reduce((a, x) => a + x.monto, 0);
+}
+function diasDelPeriodo(mk, diaCobro) {
+  const { ini, fin } = rangoDelPeriodo(mk, diaCobro);
+  return Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(ini + "T12:00:00")) / 86400000) + 1);
+}
+
 function ResumenSueldo({ f, nav, cerrado, inicio, diaCobro }) {
   const suave = "rgba(234,240,236,.68)";
   const { fin } = rangoDelPeriodo(f.mk, diaCobro);
@@ -5473,13 +5486,32 @@ function ResumenSueldo({ f, nav, cerrado, inicio, diaCobro }) {
         </>
       ) : (
         <>
-          <div style={{ fontSize: 13, color: suave, marginTop: 16 }}>Llegás al {ddmm(fin)} con</div>
-          <div className="plata hero" style={{ color: f.saldo < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>{plata(f.saldo)}</div>
-          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
-            <span className="num" style={chip}>Arrancás con {corta(inicio)}</span>
-            <span className="num" style={chip}>Entra {corta(f.ingresos)}</span>
-            <span className="num" style={chip}>Sale {corta(f.egresos)}</span>
-          </div>
+          {(() => {
+            const est = estimadoDiaADia(f);
+            const para = Math.round(f.saldo + est);
+            const dias = diasDelPeriodo(f.mk, diaCobro);
+            return (
+              <>
+                <div style={{ fontSize: 13, color: suave, marginTop: 16 }}>Para gastar en este sueldo</div>
+                <div className="plata hero" style={{ color: para < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>{plata(para)}</div>
+                <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
+                  {para > 0 && (
+                    <span className="num" style={{ ...chip, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
+                      <b>{plata(Math.floor(para / dias))}</b> por día</span>
+                  )}
+                  <span className="num" style={chip}>Te sobra {corta(f.saldo)}</span>
+                </div>
+                <div className="num" style={{ fontSize: 12.5, color: suave, marginTop: 10, lineHeight: 1.5 }}>
+                  {est > 0
+                    ? `Tu día a día estimado es ${plata(est)}: si gastás eso, te sobran ${plata(f.saldo)} al ${ddmm(fin)}.`
+                    : `Si gastás todo eso, llegás justo al ${ddmm(fin)}.`}
+                </div>
+                <div className="num" style={{ fontSize: 12, color: suave, marginTop: 6 }}>
+                  Arrancás con {corta(inicio)} · entra {corta(f.ingresos)} · sale {corta(f.egresos)}
+                </div>
+              </>
+            );
+          })()}
         </>
       )}
     </div>
@@ -5712,20 +5744,21 @@ function ProximosSueldos({ filas, verMk, mesAct, onElegir }) {
   const max = Math.max(...fs.map((x) => Math.abs(x.saldo)), 1);
   const peor = fs.reduce((a, b) => (b.saldo < a.saldo ? b : a));
   const nota = peor.saldo < 0
-    ? { txt: `En el ${nombreSueldo(peor.mk)} te vas abajo de cero: llegás con ${corta(peor.saldo)}.`, bg: T.rojoBg, c: T.rojo }
+    ? { txt: `En el ${nombreSueldo(peor.mk)} te vas abajo de cero: te faltan ${corta(-peor.saldo)}.`, bg: T.rojoBg, c: T.rojo }
     : peor.mk !== fs[0].mk
-      ? { txt: `El ${nombreSueldo(peor.mk)} es el más justo: llegás con ${corta(peor.saldo)}.`, bg: T.ambarBg, c: "#7A5200" }
+      ? { txt: `El ${nombreSueldo(peor.mk)} es el más justo: te sobran ${corta(peor.saldo)}.`, bg: T.ambarBg, c: "#7A5200" }
       : null;
   return (
     <div className="card" style={{ padding: "13px 15px 14px", marginTop: 12 }}>
-      <div style={{ fontSize: 15, fontWeight: 650 }}>Con cuánto llegás a cada sueldo</div>
+      <div style={{ fontSize: 15, fontWeight: 650 }}>Lo que te sobra en cada sueldo</div>
+      <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>Después de tu día a día estimado. Tocá uno para ver cuánto tenés para gastar.</div>
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${fs.length}, minmax(0, 1fr))`, gap: 7, alignItems: "end",
                     height: 104, marginTop: 10 }}>
         {fs.map((x) => {
           const h = Math.max(6, Math.round((Math.abs(x.saldo) / max) * 70));
           const color = x.saldo < 0 ? T.rojo : x.mk === peor.mk && nota ? "#E0A93A" : x.mk === mesAct ? T.verde : "#8FC9AE";
           return (
-            <button key={x.mk} onClick={() => onElegir(x.mk)} aria-label={`${nombreSueldo(x.mk)}: llegás con ${plata(x.saldo)}`}
+            <button key={x.mk} onClick={() => onElegir(x.mk)} aria-label={`${nombreSueldo(x.mk)}: te sobra ${plata(x.saldo)}`}
               style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", gap: 4, height: "100%" }}>
               <span className="num" style={{ fontSize: 11.5, fontWeight: 650, color: x.saldo < 0 ? T.rojo : T.tinta, whiteSpace: "nowrap" }}>{corta(x.saldo)}</span>
               <span style={{ width: "100%", height: h, borderRadius: 6, background: color,
@@ -5784,7 +5817,7 @@ function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
                 <span style={{ textAlign: "right" }}>
                   <span className="num" style={{ display: "block", fontSize: 14, fontWeight: 650,
                     color: ahora ? "#F2F5F0" : !pasado && val < 0 ? T.rojo : T.tinta }}>{corta(val)}</span>
-                  <span style={{ display: "block", fontSize: 11, opacity: 0.8 }}>{pasado ? "salió" : "llegás con"}</span>
+                  <span style={{ display: "block", fontSize: 11, opacity: 0.8 }}>{pasado ? "salió" : "te sobra"}</span>
                 </span>
               </button>
             );
@@ -6299,12 +6332,10 @@ function Comprometido({ filas, medios, mesAct, cfg, onPagarVarios, onImportar })
 function ProximoParaGastar({ filas, mesAct, diaCobro }) {
   const f1 = filas.find((x) => idxMes(x.mk) === idxMes(mesAct) + 1);
   if (!f1) return null;
-  const estim = f1.items.filter((x) => esEstimacion(x.mv) && x.monto > 0 && !x.ingreso && !x.devolucion
-      && (x.mv.medio || "efectivo") === "efectivo")
-    .reduce((a, x) => a + x.monto, 0);
+  const estim = estimadoDiaADia(f1);
   const total = Math.round(f1.saldo + estim);
   const { ini, fin } = rangoDelPeriodo(f1.mk, diaCobro);
-  const dias = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(ini + "T12:00:00")) / 86400000) + 1);
+  const dias = diasDelPeriodo(f1.mk, diaCobro);
   const malo = total < 0;
   return (
     <div className="card" style={{ padding: "14px 15px", marginTop: 12, background: malo ? "#F8E4DE" : "#DDEFE4", borderColor: "transparent" }}>
@@ -6322,7 +6353,7 @@ function ProximoParaGastar({ filas, mesAct, diaCobro }) {
       )}
       {estim > 0 && (
         <div className="num" style={{ fontSize: 12, color: malo ? "#8A3B2A" : "#2E5A47", marginTop: 5, lineHeight: 1.45 }}>
-          Ya incluye {plata(estim)} de gastos del día a día que estimaste.
+          Tu día a día estimado es {plata(estim)}: si gastás eso, te sobran {plata(f1.saldo)} al {ddmm(fin)}.
         </div>
       )}
     </div>
