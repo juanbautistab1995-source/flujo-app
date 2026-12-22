@@ -5846,7 +5846,7 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
                    } : null });
     });
     const efvo = mes.items.filter((x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda
-      && (x.mv.medio || "efectivo") === "efectivo");
+      && (x.mv.medio || "efectivo") === "efectivo" && !x.mv.apartado);
     const totEf = mes.porMedio.efectivo || 0;   // ya incluye lo que le pasás a otras personas
     if (totEf > 0) pagos.push({ id: "efectivo", nombre: "Efectivo y débito", corto: "Efvo", monto: totEf,
                                 fecha: null, detalle: [
@@ -5858,7 +5858,7 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
   pagos.sort((a, b) => (a.fecha || "9") < (b.fecha || "9") ? -1 : 1);
   const marcas = pagos.filter((p) => p.tarjeta && p.fecha >= ini && p.fecha <= fin);
   const cobros = mes ? [
-    ...mes.items.filter((x) => x.ingreso && x.monto > 0).map((x) => [x.mv.detalle, x.monto,
+    ...mes.items.filter((x) => x.ingreso && x.monto > 0 && !x.mv.apartado).map((x) => [x.mv.detalle, x.monto,
       onAjustar ? () => onAjustar(mesAct, x.mv.id, 0, { usd: 0, pesos: -x.monto }) : null, "Cobrado"]),
     ...mes.netos.filter((n) => n.neto > 0).map((n) => ["Te pasa " + n.persona, n.neto,
       onLiquidar ? () => onLiquidar(mesAct, n.persona, (n.liquidado || 0) + n.neto) : null, "Me lo pasó"]),
@@ -5922,7 +5922,7 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
         );
       })()}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 14 }}>
-        <span style={{ fontSize: 13, color: suave }}>{ajustando ? "Tu saldo real de hoy" : "Tenés hoy"}</span>
+        <span style={{ fontSize: 13, color: suave }}>{ajustando ? "Tu saldo real de hoy" : `Podés gastar hasta el ${ddmm(fin)}`}</span>
         <button onClick={() => { setAjustando(!ajustando); setReal(String(cfg.saldoHoy || "")); }}
           style={{ fontSize: 12.5, color: "#7FD6A8", fontWeight: 600, minHeight: 32 }}>
           {ajustando ? "Cancelar" : "Ajustar con el banco"}
@@ -5957,21 +5957,20 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
         </div>
       ) : (
         <>
-          <div className="plata hero" style={{ color: (cfg.saldoHoy || 0) < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>
-            {plata(cfg.saldoHoy || 0)}
+          <div className="plata hero" style={{ color: libre < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>
+            {plata(libre)}
           </div>
           <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
-            {libre >= 0 ? (
-              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
-                Llegás al {ddmm(fin)} con <b className="num">{corta(libre)}</b></span>
-            ) : (
+            {libre < 0 && (
               <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(240,168,150,.18)", color: "#F6C3B6" }}>
                 Te faltan <b className="num">{corta(-libre)}</b> para llegar al {ddmm(fin)}</span>
             )}
             {porDia > 0 && (
-              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
+              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
                 <b className="num">{plata(porDia)}</b> por día</span>
             )}
+            <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
+              En la cuenta <b className="num">{corta(cfg.saldoHoy || 0)}</b></span>
           </div>
 
           <div style={{ marginTop: 10 }}>
@@ -6059,6 +6058,277 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
   );
 }
 
+// ===== Hoy simple: lo que podés gastar, lo apartado y lo comprometido =====
+// Un apartado es un sobre: los movimientos con mv.apartado = "clave" lo llenan (gasto: pasás plata al sobre)
+// o lo vacían (ingreso: la plata vuelve a la cuenta para pagar algo). El motor los cuenta como siempre;
+// esto solo los junta para mostrarlos aparte. Se da por hecho lo de sueldos cerrados y lo marcado en el actual.
+function estadoApartados(cfg, movs, mesAct) {
+  const por = {};
+  (movs || []).forEach((mv) => {
+    if (!mv || !mv.apartado || mv.recurrente) return;
+    const k = String(mv.apartado);
+    const a = por[k] || (por[k] = { key: k, nombre: k, saldo: 0, meta: 0, pendientes: [], salidas: [] });
+    if (mv.apartadoNombre) a.nombre = mv.apartadoNombre;
+    const mk = mv.mesInicio || (mv.fecha ? periodoDe(String(mv.fecha).slice(0, 10)) : mesAct);
+    const monto = Math.round(+mv.monto || 0);
+    const aj = ((cfg.ajustes || {})[mk]) || {};
+    const hecho = idxMes(mk) < idxMes(mesAct)
+      || (mk === mesAct && Object.prototype.hasOwnProperty.call(aj, mv.id) && !aj[mv.id]);
+    const x = { mv, mk, monto, fecha: mv.fecha ? String(mv.fecha).slice(0, 10) : null };
+    if (mv.tipo === "ingreso") { a.meta += monto; if (hecho) a.saldo -= monto; else a.salidas.push(x); }
+    else if (hecho) a.saldo += monto; else a.pendientes.push(x);
+  });
+  const ord = (l) => l.sort((p, q) => ((p.fecha || p.mk) < (q.fecha || q.mk) ? -1 : 1));
+  return Object.values(por).map((a) => ({ ...a, pendientes: ord(a.pendientes), salidas: ord(a.salidas) }));
+}
+
+function Apartados({ lista, mesAct, onAjustar }) {
+  if (!lista.length) return null;
+  const hoy = hoyISO();
+  const chico = (fn, txt) => (
+    <button onClick={fn} style={{ flex: "none", fontSize: 12.5, fontWeight: 650, color: "#F2F5F0", background: T.tinta,
+      borderRadius: 999, padding: "0 13px", minHeight: 34 }}>{txt}</button>
+  );
+  return (
+    <div className="card" style={{ padding: "14px 15px", marginTop: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={T.ambar} strokeWidth="2" strokeLinecap="round"
+          strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+        <span style={{ fontSize: 15, fontWeight: 650 }}>Apartado</span>
+      </div>
+      {lista.map((a) => {
+        const pct = a.meta > 0 ? Math.max(0, Math.min(100, Math.round((a.saldo / a.meta) * 100))) : 0;
+        const aHoy = a.pendientes.filter((x) => x.mk === mesAct);
+        const salHoy = a.salidas.filter((x) => x.mk === mesAct);
+        const prox = a.salidas[0];
+        return (
+          <div key={a.key} style={{ marginTop: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <span style={{ fontSize: 14.5, fontWeight: 600 }}>{a.nombre}</span>
+              <span className="num" style={{ fontSize: 15, fontWeight: 650 }}>{plata(a.saldo)}</span>
+            </div>
+            {a.meta > 0 && (
+              <>
+                <div style={{ marginTop: 7, height: 7, borderRadius: 4, background: "#ECE6D3" }}>
+                  <div style={{ width: `${Math.max(pct ? 2 : 0, pct)}%`, height: 7, borderRadius: 4, background: "#B88A12" }} />
+                </div>
+                <div className="num" style={{ fontSize: 12, color: T.suave, marginTop: 5 }}>
+                  {pct}% de {plata(a.meta)} · {a.salidas.length ? `${a.salidas.length} ${a.salidas.length === 1 ? "salida" : "salidas"} por delante` : "ya cumplido"}
+                </div>
+              </>
+            )}
+            {prox && (
+              <div style={{ marginTop: 9, padding: "9px 11px", borderRadius: 11, background: "#F6F1E2", fontSize: 12.5, lineHeight: 1.45 }}>
+                Próxima salida: <b className="num">{plata(prox.monto)}</b>{prox.fecha ? ` el ${ddmm(prox.fecha)}` : ""}{prox.mv.detalle ? ` · ${prox.mv.detalle}` : ""}. Sale de acá, no de lo que podés gastar.
+              </div>
+            )}
+            {aHoy.map((x) => (
+              <div key={x.mv.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9, fontSize: 13 }}>
+                <span style={{ flex: 1 }}>Apartar <b className="num">{plata(x.monto)}</b>{x.fecha && x.fecha > hoy ? ` el ${ddmm(x.fecha)}` : " ahora"}</span>
+                {onAjustar && chico(() => onAjustar(mesAct, x.mv.id, 0, { usd: 0, pesos: x.monto }), "Ya lo aparté ✓")}
+              </div>
+            ))}
+            {salHoy.map((x) => (
+              <div key={x.mv.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9, fontSize: 13 }}>
+                <span style={{ flex: 1 }}>Pasar <b className="num">{plata(x.monto)}</b> a la cuenta{x.fecha ? ` (${ddmm(x.fecha)})` : ""}</span>
+                {onAjustar && chico(() => onAjustar(mesAct, x.mv.id, 0, { usd: 0, pesos: -x.monto }), "Ya lo pasé ✓")}
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Tarjetas y fijos que ya están descontados: los de este sueldo que faltan y los del próximo.
+// Cada tarjeta se abre ahí mismo; el buscador busca en todas y suma.
+function Comprometido({ filas, medios, mesAct, cfg, onPagarVarios, onImportar }) {
+  const [abierta, setAbierta] = useState(null);
+  const [q, setQ] = useState("");
+  const [alcanceElegido, setAlcance] = useState(null);   // este | prox | todo
+  const [detalle, setDetalle] = useState(null);
+  const hoy = hoyISO();
+  const f0 = filas[0] && filas[0].mk === mesAct ? filas[0] : null;
+  const f1 = filas.find((x) => idxMes(x.mk) === idxMes(mesAct) + 1) || null;
+  const gasto = (x) => x.monto > 0 && !x.ingreso && !x.devolucion && !x.deuda && !x.soloDeuda && !x.ahorro && !x.mv.apartado;
+  const grupo = (f, soloFuturo) => {
+    if (!f) return [];
+    const rows = [];
+    medios.forEach((m, i) => {
+      if (m.id === "efectivo") return;
+      const monto = f.porMedio[m.id] || 0;
+      if (monto <= 0) return;
+      const c = ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === f.mk);
+      if (soloFuturo && c && c.vto < hoy) return;
+      rows.push({ key: f.mk + m.id, f, medio: m, color: COLORES_MEDIO[i % COLORES_MEDIO.length], nombre: m.nombre || m.corto,
+                  fecha: c ? c.vto : null, monto, items: f.items.filter((x) => gasto(x) && x.mv.medio === m.id).sort((a, b) => b.monto - a.monto) });
+    });
+    const fijos = f.items.filter((x) => gasto(x) && (x.mv.medio || "efectivo") === "efectivo" && x.mv.recurrente && !esEstimacion(x.mv)).sort((a, b) => b.monto - a.monto);
+    const totF = fijos.reduce((a, x) => a + x.monto, 0);
+    if (totF > 0) rows.push({ key: f.mk + "fijos", f, nombre: "Fijos de la cuenta", fecha: null, monto: totF, items: fijos });
+    rows.sort((a, b) => ((a.fecha || "9") < (b.fecha || "9") ? -1 : 1));
+    return rows;
+  };
+  const g0 = grupo(f0, true);
+  const g1 = grupo(f1, false);
+  if (!g0.length && !g1.length) return null;
+  // Si en este sueldo ya no queda nada por pagar, buscar arranca en el próximo
+  const alcance = alcanceElegido || (g0.length || !f1 ? "este" : "prox");
+  const cubre = (f) => (f ? f.items.filter((x) => x.ingreso && x.mv.apartado && x.monto > 0).reduce((a, x) => a + x.monto, 0) : 0);
+
+  // Buscador
+  const nq = normBusca(q);
+  const enAlcance = alcance === "este" ? [f0].filter(Boolean) : alcance === "prox" ? [f1].filter(Boolean) : filas;
+  const res = nq ? enAlcance.flatMap((f) => f.items.filter((x) => gasto(x) && normBusca(x.mv.detalle).includes(nq))
+    .map((x) => ({ x, f }))) : [];
+  const totRes = res.reduce((a, r) => a + r.x.monto, 0);
+  const nombreMedio = (id) => { const m = medios.find((y) => y.id === id); return m ? (m.nombre || m.corto) : "Cuenta"; };
+
+  const fila = (r) => {
+    const open = abierta === r.key;
+    const top = r.items.slice(0, 4);
+    const resto = r.items.slice(4);
+    const totResto = resto.reduce((a, x) => a + x.monto, 0);
+    return (
+      <div key={r.key} style={{ borderTop: `1px solid ${T.linea}` }}>
+        <button onClick={() => setAbierta(open ? null : r.key)} aria-expanded={open}
+          style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "11px 0", textAlign: "left", minHeight: 44 }}>
+          <span style={{ flex: 1, fontSize: 14 }}>
+            {r.fecha && <span className="num" style={{ color: T.suave }}>{ddmm(r.fecha)} · </span>}
+            <span style={{ fontWeight: open ? 650 : 500 }}>{r.nombre}</span>
+          </span>
+          <span className="num" style={{ fontSize: 14, fontWeight: 620 }}>{plata(r.monto)}</span>
+          <span aria-hidden="true" style={{ color: T.tenue, width: 12 }}>{open ? "▾" : "▸"}</span>
+        </button>
+        {open && (
+          <div style={{ margin: "0 0 11px", padding: "2px 11px", borderRadius: 11, background: "#F4F6F2" }}>
+            {top.map((x, k) => (
+              <div key={x.mv.id + k} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "8px 0",
+                borderTop: k ? "1px solid #E4E8E2" : "none", fontSize: 13 }}>
+                <span style={{ minWidth: 0 }}>{x.mv.detalle}
+                  <span style={{ color: T.suave }}>{x.cuota && x.mv.cuotas > 1 ? ` · cuota ${x.cuota}/${x.mv.cuotas}` : x.mv.recurrente ? " · fijo" : ""}{x.mv.persona ? ` · con ${x.mv.persona}` : ""}</span></span>
+                <span className="num" style={{ flex: "none" }}>{plata(x.monto)}</span>
+              </div>
+            ))}
+            {resto.length > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "8px 0", borderTop: "1px solid #E4E8E2", fontSize: 13, color: T.suave }}>
+                <span>{resto.length} más</span><span className="num">{plata(totResto)}</span>
+              </div>
+            )}
+            {r.medio && (
+              <button onClick={() => setDetalle(r)}
+                style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", minHeight: 42,
+                         borderTop: "1px solid #E4E8E2", fontSize: 13, fontWeight: 620, color: T.verde }}>
+                Abrir la tarjeta: ciclos, compras y resumen <span aria-hidden="true">›</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const chip = (k, txt) => (
+    <button key={k} onClick={() => setAlcance(k)} className={"chip sm" + (alcance === k ? " on" : "")}>{txt}</button>
+  );
+  const c1 = cubre(f1);
+  return (
+    <div className="card" style={{ padding: "14px 15px 6px", marginTop: 12 }}>
+      <div style={{ fontSize: 15, fontWeight: 650 }}>Ya comprometido</div>
+      <div style={{ fontSize: 12.5, color: T.suave, marginTop: 2 }}>Tarjetas y fijos que vienen. Ya están descontados de lo que podés gastar.</div>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 11, minHeight: 44, padding: "0 11px",
+                      borderRadius: 11, background: "#F1F4EF" }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={T.suave} strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar en todas las tarjetas"
+          aria-label="Buscar en lo comprometido"
+          style={{ flex: 1, border: "none", background: "transparent", fontSize: 16, padding: 0, minWidth: 0, boxShadow: "none" }} />
+        {q && <button onClick={() => setQ("")} aria-label="Borrar búsqueda" style={{ color: T.suave, minWidth: 30, minHeight: 30 }}>✕</button>}
+      </label>
+      {nq ? (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {chip("este", "Este sueldo")}{f1 && chip("prox", nombreSueldoMay(f1.mk))}{chip("todo", "Todo")}
+          </div>
+          <div style={{ marginTop: 10, padding: "12px 13px", borderRadius: 12, background: T.tinta, color: "#F2F5F0" }}>
+            <div style={{ fontSize: 12.5, opacity: 0.8 }}>{res.length} {res.length === 1 ? "cosa" : "cosas"}{alcance === "todo" ? " en los próximos sueldos" : ""}</div>
+            <div className="num" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>{plata(totRes)}</div>
+          </div>
+          {res.slice(0, 60).map(({ x, f }, k) => {
+            const termina = x.mv.cuotas > 1 && x.mv.mesInicio ? sumaMes(x.mv.mesInicio, x.mv.cuotas - 1) : null;
+            return (
+              <div key={x.mv.id + f.mk + k} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "10px 0",
+                borderTop: k ? `1px solid ${T.linea}` : "none", marginTop: k ? 0 : 6 }}>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{x.mv.detalle}</span>
+                  <span style={{ display: "block", fontSize: 12, color: T.suave, marginTop: 2 }}>
+                    {nombreMedio(x.mv.medio)}{x.cuota && x.mv.cuotas > 1 ? ` · cuota ${x.cuota}/${x.mv.cuotas}` : ""}
+                    {termina ? ` · termina en el ${nombreSueldo(termina)}` : ""}{alcance === "todo" ? ` · ${nombreSueldo(f.mk)}` : ""}
+                  </span>
+                </span>
+                <span className="num" style={{ fontSize: 14, fontWeight: 620, flex: "none" }}>{plata(x.monto)}</span>
+              </div>
+            );
+          })}
+          {!res.length && <div style={{ fontSize: 13, color: T.suave, padding: "10px 0 8px" }}>No encontré nada con “{q}”.</div>}
+        </div>
+      ) : (
+        <>
+          {g0.length > 0 && <div style={{ fontSize: 12, fontWeight: 650, color: T.suave, margin: "12px 0 2px", textTransform: "uppercase", letterSpacing: ".03em" }}>Falta en este sueldo</div>}
+          {g0.map(fila)}
+          {g1.length > 0 && <div style={{ fontSize: 12, fontWeight: 650, color: T.suave, margin: "12px 0 2px", textTransform: "uppercase", letterSpacing: ".03em" }}>Con el {nombreSueldo(f1.mk)}</div>}
+          {g1.map(fila)}
+          {c1 > 0 && (
+            <div style={{ fontSize: 12.5, color: T.suave, padding: "4px 0 10px", lineHeight: 1.45 }}>
+              De esto, <b className="num">{plata(c1)}</b> lo cubre lo que tenés apartado.
+            </div>
+          )}
+        </>
+      )}
+      {detalle && (
+        <TarjetaDetalle medio={detalle.medio} color={detalle.color} f={detalle.f} filas={filas} mesAct={mesAct}
+          onPagarVarios={onPagarVarios} onImportar={onImportar ? () => { setDetalle(null); onImportar(); } : null}
+          onCerrar={() => setDetalle(null)} />
+      )}
+    </div>
+  );
+}
+
+// Lo que vas a tener para gastar cuando arranque el próximo sueldo: lo que sobra de ese período
+// más las estimaciones (día a día, salidas) que dejan de contarse como gasto cuando el sueldo arranca.
+function ProximoParaGastar({ filas, mesAct, diaCobro }) {
+  const f1 = filas.find((x) => idxMes(x.mk) === idxMes(mesAct) + 1);
+  if (!f1) return null;
+  const estim = f1.items.filter((x) => esEstimacion(x.mv) && x.monto > 0 && !x.ingreso && !x.devolucion
+      && (x.mv.medio || "efectivo") === "efectivo")
+    .reduce((a, x) => a + x.monto, 0);
+  const total = Math.round(f1.saldo + estim);
+  const { ini, fin } = rangoDelPeriodo(f1.mk, diaCobro);
+  const dias = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(ini + "T12:00:00")) / 86400000) + 1);
+  const malo = total < 0;
+  return (
+    <div className="card" style={{ padding: "14px 15px", marginTop: 12, background: malo ? "#F8E4DE" : "#DDEFE4", borderColor: "transparent" }}>
+      <div style={{ fontSize: 12.5, fontWeight: 620, color: malo ? "#8A3B2A" : "#2E5A47" }}>Desde el {ddmm(ini)} · {nombreSueldo(f1.mk)}</div>
+      {malo ? (
+        <div className="num" style={{ fontSize: 20, fontWeight: 700, marginTop: 3, color: "#8A3B2A" }}>Te faltan {plata(-total)}</div>
+      ) : (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 7, marginTop: 3 }}>
+            <span className="num" style={{ fontSize: 24, fontWeight: 700 }}>{plata(total)}</span>
+            <span style={{ fontSize: 13.5, color: "#2E5A47" }}>para gastar</span>
+          </div>
+          <div className="num" style={{ fontSize: 13.5, fontWeight: 620, color: "#2E5A47", marginTop: 1 }}>{plata(Math.floor(total / dias))} por día</div>
+        </>
+      )}
+      {estim > 0 && (
+        <div className="num" style={{ fontSize: 12, color: malo ? "#8A3B2A" : "#2E5A47", marginTop: 5, lineHeight: 1.45 }}>
+          Ya incluye {plata(estim)} de gastos del día a día que estimaste.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPagarVarios, onLiquidar, onDesmarcar, coti, estadoCoti, onRefrescar, tcVivo,
                historial = [], cerradas = [], revisadas = {}, onRevisar,
                estimados = [], onAbrirMedios, onAbrirImportar,
@@ -6088,6 +6358,8 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
   // Qué sueldo estás mirando: arranca en el de hoy; ‹ › y la lista mueven entre todos
   const [verMk, setVerMk] = useState(mesAct);
   const [verLista, setVerLista] = useState(false);
+  const [verDetalle, setVerDetalle] = useState(false);
+  const apartados = useMemo(() => estadoApartados(cfg, movs, mesAct), [cfg, movs, mesAct]);
   const todos = useMemo(() => {
     const primero = filas[0] ? filas[0].mk : mesAct;
     return [...historial.filter((h) => idxMes(h.mk) < idxMes(primero)), ...filas];
@@ -6824,9 +7096,25 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
         <ResumenSueldo f={fv} nav={navSueldo} cerrado={idxMes(fv.mk) < idxMes(mesAct)} diaCobro={cfg.diaCobro}
           inicio={todos[iVer - 1] && idxMes(todos[iVer - 1].mk) >= idxMes(mesAct) ? todos[iVer - 1].saldo : 0} />
       )}
-      <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} filas={filas}
-        onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} onDesmarcar={onDesmarcar} />
-      <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
+      {(!fv || fv.mk === mesAct) && (
+        <>
+          <Apartados lista={apartados} mesAct={mesAct} onAjustar={onAjustar} />
+          <Comprometido filas={filas} medios={medios} mesAct={mesAct} cfg={cfg}
+            onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} />
+          <ProximoParaGastar filas={filas} mesAct={mesAct} diaCobro={cfg.diaCobro} />
+          <button onClick={() => setVerDetalle(!verDetalle)} aria-expanded={verDetalle}
+            style={{ width: "100%", minHeight: 46, marginTop: 8, fontSize: 14, fontWeight: 620, color: T.verde }}>
+            {verDetalle ? "Ocultar el detalle ▴" : "Ver detalle por sueldo ▾"}
+          </button>
+        </>
+      )}
+      {(verDetalle || (fv && fv.mk !== mesAct)) && (
+        <>
+          <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} filas={filas}
+            onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} onDesmarcar={onDesmarcar} />
+          <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
+        </>
+      )}
       {verLista && (
         <ListaSueldos todos={todos} mesAct={mesAct} verMk={verMk} diaCobro={cfg.diaCobro}
           onElegir={elegirSueldo} onCerrar={() => setVerLista(false)} />

@@ -47,6 +47,11 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
 - **Hoy por sueldo** (`NavSueldo`, `ListaSueldos`, `ComoSale`, `TarjetaDetalle`, `ProximosSueldos`): se mira un sueldo por vez (‹ ›, lista);
   la proyección se calcula siempre a 12 sueldos. Falta pagar / falta cobrar tienen botones para marcar al toque (usan `ajustar`, `pagarVarios`, `liquidar`).
   Gastos también se mira por sueldo, con "Lo que viene en este sueldo" (sale de `filas`) y filtros por tipo. Menú: Hoy · Gastos · Personas · Más.
+- **Hoy simple** (`PanelSueldo` + `Apartados`, `Comprometido`, `ProximoParaGastar`): el número grande es lo que podés gastar (`libre`), no el saldo.
+  Abajo: lo apartado, lo comprometido (tarjetas y fijos que faltan en este sueldo y los del próximo; cada tarjeta se abre ahí y lleva a `TarjetaDetalle`;
+  el buscador busca en todas y suma) y lo que vas a tener desde el próximo sueldo (saldo de ese período + estimaciones en efectivo). El resto, en "Ver detalle por sueldo".
+- **Apartados** (`mv.apartado`, `mv.apartadoNombre`, `estadoApartados`): sobres. Un gasto con `apartado` es pasar plata al sobre; un ingreso, sacarla para pagar algo.
+  El motor los cuenta igual que siempre; solo se muestran aparte (no en Falta pagar/cobrar). Se dan por hechos los de sueldos cerrados y los marcados (ajuste 0) en el actual.
 - **Panel del sueldo** (`PanelSueldo` en Hoy): libre para gastar = saldo − falta pagar + falta cobrar, por día hasta el fin del período,
   con la regla de vencimientos.
 - **Paquetes de cambios** (`aplicarCambiosPaquete`, Ajustes → "Aplicar un paquete de cambios"): JSON
