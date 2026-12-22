@@ -5795,6 +5795,25 @@ function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
   );
 }
 
+// Cuánto podés gastar por día de la cuenta. El número del día se calcula con lo que tenías
+// al arrancar hoy (sumando lo que ya gastaste hoy), así no se achica a medida que gastás.
+// Si te pasás, el exceso sale de los días que quedan: "mañana" es lo que te queda por día desde mañana.
+function ritmoDelDia(cfg, mes, mesAct) {
+  const hoy = hoyISO();
+  const { fin } = rangoDelPeriodo(mesAct, cfg.diaCobro);
+  const egresos = mes ? mes.egresos : 0;
+  const ingresos = mes ? mes.ingresos : 0;
+  const libre = (cfg.saldoHoy || 0) - egresos + ingresos;
+  const diasQuedan = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(hoy + "T12:00:00")) / 86400000) + 1);
+  const gastadoHoy = (cfg.anotador || []).filter((g) => g.fecha === hoy && g.pagadoPor !== "otro"
+      && (g.medio || "efectivo") === "efectivo" && !g.sinAnotar)
+    .reduce((a, g) => a + (+g.monto || 0), 0);
+  const porDia = Math.max(0, Math.floor((libre + gastadoHoy) / diasQuedan));
+  const manana = diasQuedan > 1 ? Math.max(0, Math.floor(libre / (diasQuedan - 1))) : 0;
+  return { libre, diasQuedan, gastadoHoy, porDia, manana, pasado: Math.max(0, gastadoHoy - porDia),
+           queda: Math.max(0, porDia - gastadoHoy) };
+}
+
 function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav, onAjustar, onPagarVarios, onLiquidar }) {
   const hoy = hoyISO();
   const { ini, fin } = rangoDelPeriodo(mesAct, cfg.diaCobro);
@@ -5805,8 +5824,8 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
   const egresos = mes ? mes.egresos : 0;
   const ingresos = mes ? mes.ingresos : 0;
   const libre = (cfg.saldoHoy || 0) - egresos + ingresos;
-  const diasQuedan = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(hoy + "T12:00:00")) / 86400000) + 1);
-  const porDia = Math.max(0, Math.floor(libre / diasQuedan));
+  const ritmo = ritmoDelDia(cfg, mes, mesAct);
+  const { diasQuedan, porDia, gastadoHoy } = ritmo;
 
   // Lo que falta pagar, en el orden en que sale
   const pagos = [];
@@ -5855,10 +5874,6 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
   const anot = (cfg.anotador || []).filter((g) => g.fecha >= ini && g.fecha <= fin);
   const gastado = anot.reduce((a, g) => a + (g.pagadoPor === "otro" ? 0 : +g.monto || 0), 0);
   const conTarjeta = anot.filter((g) => g.medio && g.medio !== "efectivo" && g.pagadoPor !== "otro")
-    .reduce((a, g) => a + (+g.monto || 0), 0);
-  // El presupuesto del día es plata de la cuenta: cuenta lo que pagaste en efectivo o débito
-  const gastadoHoy = anot.filter((g) => g.fecha === hoy && g.pagadoPor !== "otro"
-      && (g.medio || "efectivo") === "efectivo" && !g.sinAnotar)
     .reduce((a, g) => a + (+g.monto || 0), 0);
 
   const ultimo = cfg.ultimoAjuste;
@@ -5969,13 +5984,19 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
                 <i style={{ width: `${Math.max(2, Math.min(100, (gastadoHoy / porDia) * 100))}%`,
                      background: gastadoHoy > porDia ? "#E88B72" : "#7FD6A8" }} />
               </div>
+              {gastadoHoy > porDia ? (
+                <div style={{ fontSize: 13, color: "#FBE3DC", marginTop: 8, padding: "9px 11px", borderRadius: 12,
+                              background: "rgba(232,139,114,.22)", lineHeight: 1.45 }}>
+                  <b>Te pasaste {plata(ritmo.pasado)} del día.</b> Hoy gastaste {plata(gastadoHoy)} de la cuenta y
+                  tenías {plata(porDia)}.{diasQuedan > 1 ? ` Para llegar al ${ddmm(fin)}, desde mañana tenés ${plata(ritmo.manana)} por día.` : ""}
+                </div>
+              ) : (
               <div style={{ fontSize: 12, color: suave, marginTop: 6 }}>
-                {gastadoHoy > porDia
-                  ? `Hoy gastaste ${plata(gastadoHoy)} de la cuenta: te pasaste ${plata(gastadoHoy - porDia)} del día`
-                  : gastadoHoy > 0
+                {gastadoHoy > 0
                     ? `Hoy gastaste ${plata(gastadoHoy)} de la cuenta · te quedan ${plata(porDia - gastadoHoy)} para hoy`
                     : `Hoy todavía no gastaste de la cuenta`}
               </div>
+              )}
             </div>
           )}
 
@@ -8031,14 +8052,33 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
              mpVistos: [...(cfg.mpVistos || []), ...items.map((m) => String(m.id))].slice(-600) });
   };
   const ignorarMP = (m) => setCfg({ ...cfg, mpVistos: [...(cfg.mpVistos || []), String(m.id)].slice(-600) });
+  const [ritmoAviso, setRitmoAviso] = useState(null);
+  useEffect(() => {
+    if (!ritmoAviso) return undefined;
+    const t = setTimeout(() => setRitmoAviso(null), 7000);
+    return () => clearTimeout(t);
+  }, [ritmoAviso]);
   const guardar = (g) => {
     const viejo = lista.find((x) => x.id === g.id);
     const resto = aCaja(g);
     const delta = resto - (viejo ? +viejo.restoCaja || 0 : 0);
     const g2 = { ...g, restoCaja: resto };
     const l = viejo ? lista.map((x) => (x.id === g.id ? g2 : x)) : [...lista, g2];
-    setCfg({ ...cfg, anotador: l, saldoHoy: Math.round((cfg.saldoHoy || 0) - delta),
-             anotadorAprende: aprender(aprendido, g.detalle, g.categoria) });
+    const nuevo = { ...cfg, anotador: l, saldoHoy: Math.round((cfg.saldoHoy || 0) - delta),
+                    anotadorAprende: aprender(aprendido, g.detalle, g.categoria) };
+    setCfg(nuevo);
+    // Gasto de hoy de la cuenta: avisá cómo quedás con el día
+    const mesAct = mesDeHoy();
+    const fila0 = filas[0] && filas[0].mk === mesAct ? filas[0] : null;
+    if (fila0 && g.fecha === hoy && aCaja(g) > 0 && !viejo) {
+      const r = ritmoDelDia(nuevo, fila0, mesAct);
+      if (r.porDia > 0) {
+        setRitmoAviso(r.gastadoHoy > r.porDia
+          ? { malo: true, txt: `Te pasaste ${plata(r.pasado)} del día.` + (r.diasQuedan > 1
+              ? ` Desde mañana tenés ${plata(r.manana)} por día.` : "") }
+          : { malo: false, txt: `Te quedan ${plata(r.queda)} para hoy.` });
+      }
+    }
   };
   // Categoría que se muestra: la que elegiste a mano manda; si quedó en "Otros", se reintenta
   const catDe = (g) => (g.catManual || (g.categoria && g.categoria !== "Otros")
@@ -8460,6 +8500,15 @@ function Anotador({ cfg, setCfg, medios, movs, onVerMovs, onLiquidar, sesion, on
 
       {aviso && (
         <div className="aviso" style={{ background: T.ambarBg, marginTop: 12 }}>{aviso}</div>
+      )}
+      {ritmoAviso && (
+        <button onClick={() => setRitmoAviso(null)}
+          style={{ position: "fixed", left: 14, right: 14, bottom: "calc(86px + env(safe-area-inset-bottom))", zIndex: 60,
+                   padding: "12px 14px", borderRadius: 14, textAlign: "left", fontSize: 14, lineHeight: 1.4,
+                   fontWeight: 560, boxShadow: "0 6px 22px rgba(0,0,0,.18)",
+                   background: ritmoAviso.malo ? "#F6D5CB" : "#D5EEDF", color: T.tinta }}>
+          {ritmoAviso.malo ? "⚠️ " : "✓ "}{ritmoAviso.txt}
+        </button>
       )}
       {(() => {
         const sinLiq = enRango.filter((g) => !g.mov && !g.sinAnotar && +g.monto > 0);
