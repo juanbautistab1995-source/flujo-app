@@ -6216,7 +6216,7 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
         );
       })()}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 14 }}>
-        <span style={{ fontSize: 13, color: suave }}>{ajustando ? "Tu saldo real de hoy" : `Podés gastar hasta el ${ddmm(fin)}`}</span>
+        <span style={{ fontSize: 13, color: suave }}>{ajustando ? "Tu saldo real de hoy" : "Hoy tenés"}</span>
         <button onClick={() => { setAjustando(!ajustando); setReal(String(cfg.saldoHoy || "")); }}
           style={{ fontSize: 12.5, color: "#7FD6A8", fontWeight: 600, minHeight: 32 }}>
           {ajustando ? "Cancelar" : "Ajustar con el banco"}
@@ -6251,9 +6251,34 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
         </div>
       ) : (
         <>
-          <div className="plata hero" style={{ color: libre < 0 ? "#F0A896" : "#FFFFFF", marginTop: 2 }}>
-            {plata(libre)}
+          <div className="plata hero" style={{ color: "#FFFFFF", marginTop: 2 }}>
+            {plata(cfg.saldoHoy || 0)}
           </div>
+          <div style={{ fontSize: 12.5, color: suave, marginTop: 2 }}>
+            Es lo real: tu cuenta{cfg.ultimoAjuste ? ` (ajustada el ${ddmm(cfg.ultimoAjuste)})` : ""} menos lo que anotaste después.
+          </div>
+
+          <button onClick={() => mes && setVerDesglose(true)}
+            style={{ display: "block", width: "100%", textAlign: "left", marginTop: 12, padding: "11px 13px", borderRadius: 14,
+                     background: "rgba(255,255,255,.08)", color: "#EAF0EC" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5 }}>
+              <span>Falta pagar en este sueldo</span>
+              <span className="num">−{plata(Math.max(0, (cfg.saldoHoy || 0) - libre))}</span>
+            </div>
+            {(cfg.saldoHoy || 0) - libre < 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, marginTop: 3 }}>
+                <span>Entra seguro</span>
+                <span className="num">+{plata(libre - (cfg.saldoHoy || 0))}</span>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 7, paddingTop: 7,
+                          borderTop: "1px solid rgba(255,255,255,.14)" }}>
+              <span style={{ fontSize: 14.5, fontWeight: 650, color: "#FFFFFF" }}>Libre para gastar hasta el {ddmm(fin)}</span>
+              <span className="num" style={{ fontSize: 20, fontWeight: 700, color: libre < 0 ? "#F0A896" : "#9BE3BE" }}>{plata(libre)}</span>
+            </div>
+            <div style={{ fontSize: 12, color: suave, marginTop: 4 }}>Es lo planeado: si pagás todo lo que falta. Tocá para ver qué es ›</div>
+          </button>
+
           <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
             {libre < 0 && (
               <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(240,168,150,.18)", color: "#F6C3B6" }}>
@@ -6263,16 +6288,9 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
               <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
                 <b className="num">{plata(porDia)}</b> por día</span>
             )}
-            <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
-              En la cuenta <b className="num">{corta(cfg.saldoHoy || 0)}</b></span>
             {aConfirmar > 0 && (
               <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
-                + <b className="num">{corta(aConfirmar)}</b> si entra lo pendiente</span>
-            )}
-            {mes && (
-              <button onClick={() => setVerDesglose(true)}
-                style={{ fontSize: 13, padding: "6px 11px", borderRadius: 999, background: "rgba(255,255,255,.16)", color: "#FFFFFF", fontWeight: 620 }}>
-                ¿De dónde sale? ›</button>
+                + <b className="num">{corta(aConfirmar)}</b> a confirmar (no lo cuento)</span>
             )}
           </div>
           {verDesglose && mes && (
