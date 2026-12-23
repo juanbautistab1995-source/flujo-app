@@ -4436,7 +4436,21 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     return mio / n;
   })();
   const cae = f.recurrente ? null : mesDePago(f.fecha || hoyISO(), f.medio, medios);
-  const noAlcanza = disponible != null && cae === mesDeHoy() && saleAhora > disponible;
+  // Al editar algo que ya estaba cargado, ese monto ya está descontado de lo libre:
+  // solo cuenta lo que agregás. Y si ya figura como pagado, no sale nada más.
+  const yaDescontado = (() => {
+    if (!inicial || !inicial.id || f.recurrente || inicial.tipo === "ingreso") return 0;
+    const mk = mesDeHoy();
+    const aj = ((cfg.ajustes || {})[mk]) || {};
+    if (Object.prototype.hasOwnProperty.call(aj, inicial.id) && !aj[inicial.id]) return Infinity;
+    if ((inicial.mesInicio || cae) !== mk) return 0;
+    const n0 = Math.max(1, +inicial.cuotas || 1);
+    const b0 = inicial.moneda === "USD" ? (+inicial.montoUsd || 0) * tcRef : +inicial.monto || 0;
+    const m0 = inicial.pagadoPor === "otro" ? b0 * ((+inicial.pct || 0) <= 1 ? (+inicial.pct || 0) : (+inicial.pct || 0) / 100) : b0;
+    return m0 / n0;
+  })();
+  const saleDeMas = Math.max(0, saleAhora - yaDescontado);
+  const noAlcanza = disponible != null && cae === mesDeHoy() && saleDeMas > 0 && saleDeMas > disponible;
 
   const esIngreso = f.tipo === "ingreso";
   // Al editar algo que ya está en el flujo (por ejemplo, ponerle una persona a una compra del resumen),
@@ -4466,8 +4480,8 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
   const guardar = () => {
     if (!valido) return;
     if (noAlcanza && !confirm(
-      `Esto son ${plata(saleAhora)} y hoy te quedan libres ${plata(disponible)}. ` +
-      `Vas a quedar en ${plata(disponible - saleAhora)}. ¿Lo cargo igual?`)) return;
+      `${esNuevo ? "Esto son" : "Con este cambio salen"} ${plata(saleDeMas)}${esNuevo ? "" : " más"} y hoy te quedan libres ${plata(disponible)}. ` +
+      `Vas a quedar en ${plata(disponible - saleDeMas)}. ¿Lo cargo igual?`)) return;
     const mv = {
       id: f.id || "m" + Date.now(),
       tipo: f.tipo,
@@ -4549,8 +4563,8 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
       {noAlcanza && (
         <div style={{ padding: "12px 16px", background: T.rojoBg, borderBottom: `1px solid ${T.linea}` }}>
           <div style={{ fontSize: 13, color: T.rojo, lineHeight: 1.55 }}>
-            <b>Ojo:</b> esto son {plata(saleAhora)} y hoy te quedan libres {plata(disponible)}.
-            Te faltarían {plata(saleAhora - disponible)}.
+            <b>Ojo:</b> {esNuevo ? "esto son" : "con este cambio salen"} {plata(saleDeMas)}{esNuevo ? "" : " más"} y hoy te quedan libres {plata(disponible)}.
+            Te faltarían {plata(saleDeMas - disponible)}.
           </div>
         </div>
       )}
