@@ -1055,6 +1055,58 @@ function mesConsumo(mv, mkPago, medios) {
   return sumaMes(mkPago, -1);
 }
 
+// ===== Crédito de la casa (Procrear) ajustado por Hog.Ar o Casa Propia =====
+// h = { base, mesBase, nroBase, plazo, tna, modo: "hogar"|"casapropia", cer, cvs, semestral }
+//   base: la cuota que pagás en mesBase (período de sueldo), y es la cuota número nroBase de plazo.
+//   cer y cvs: lo que estimás por mes, en % (inflación y salarios).
+// Hog.Ar: cada mes la cuota sube lo que suben los salarios (CVS), con tope en la inflación (CER) + 2% anual.
+// Casa Propia: lo menor entre la inflación y el 90% de la suba de salarios (promedios de 12 meses:
+//   con una estimación pareja, el promedio es el mismo número). Puede ajustar cada 6 meses.
+function coefHogar(h) {
+  const cer = (+h.cer || 0) / 100;
+  const cvs = (+h.cvs || 0) / 100;
+  if (h.modo === "casapropia") return 1 + Math.min(cer, 0.9 * cvs);
+  return Math.min(1 + cvs, (1 + cer) * 1.00165);
+}
+function saldoCapital(cuota, restantes, tna) {
+  if (restantes <= 0) return 0;
+  const i = (+tna || 0) / 100 / 12;
+  if (!i) return cuota * restantes;
+  return cuota * (1 - Math.pow(1 + i, -restantes)) / i;
+}
+// Cronograma desde mesBase: una fila por cuota que queda
+function cronoHogar(h, meses) {
+  const filas = [];
+  if (!h || !(+h.base > 0) || !/^\d{4}-\d{2}$/.test(h.mesBase || "")) return filas;
+  const plazo = Math.max(1, +h.plazo || 1);
+  const nro0 = Math.max(1, +h.nroBase || 1);
+  const c = coefHogar(h);
+  const cer = 1 + (+h.cer || 0) / 100;
+  let cuota = +h.base;
+  let acum = 1;     // lo que se fue juntando en los meses sin ajuste (semestral)
+  let inf = 1;
+  for (let k = 0; k < meses; k++) {
+    const nro = nro0 + k;
+    if (nro > plazo) break;
+    let aplicado = 1;
+    if (k > 0) {
+      inf *= cer;
+      acum *= c;
+      if (!(h.modo === "casapropia" && h.semestral) || k % 6 === 0) { aplicado = acum; cuota *= acum; acum = 1; }
+    }
+    filas.push({ k, nro, mk: sumaMes(h.mesBase, k), coef: aplicado, cuota, saldo: saldoCapital(cuota, plazo - nro, h.tna), inf });
+  }
+  return filas;
+}
+function cuotaIndexadaEn(h, mk) {
+  if (!h || !/^\d{4}-\d{2}$/.test(h.mesBase || "")) return null;
+  const k = distMes(h.mesBase, mk);
+  if (k < 0) return +h.base || 0;
+  if ((+h.nroBase || 1) + k > (+h.plazo || 1)) return 0;
+  const f = cronoHogar(h, k + 1);
+  return f.length ? f[f.length - 1].cuota : 0;
+}
+
 function montoEnMes(mv, mkPedido, tc, medios) {
   // Cobrás el 28 pero esa plata es del mes que viene: el ingreso se corre un mes
   // para quedar al lado de los gastos que va a pagar.
@@ -1077,6 +1129,8 @@ function montoEnMes(mv, mkPedido, tc, medios) {
     if (mv.meses && mv.meses.length && !mv.meses.includes(+mc.slice(5, 7))) return 0;
     if (mv.desde && idxMes(mc) < idxMes(mv.desde)) return 0;
     if (mv.hasta && idxMes(mc) > idxMes(mv.hasta)) return 0;
+    // Préstamo indexado (crédito de la casa): la cuota de cada mes sale del cronograma
+    if (mv.indexa) { const v = cuotaIndexadaEn(mv.indexa, mc); return v == null ? base : v; }
     return base;
   }
   // Sin mes de inicio no se puede ubicar: lo ignoramos en vez de romper la app.
@@ -11402,6 +11456,7 @@ function SimularWrap({ cfg, setCfg, cfgVista, movs, medios, esDueno, vista, setV
 /* ===================== SHELL ===================== */
 // Icono + etiqueta chica: con 5 pestañas el texto solo ya no entra en un teléfono
 const ICONOS = {
+  casa: "M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10M10 19.5v-5h4v5",
   hoy:  "M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10",
   movs: "M4 7h16M4 12h16M4 17h10",
   anot: "M6 3.5h9l3.5 3.5v13.5H6zM14.5 3.5V7.5H18.5M9 12h6M9 16h4",
@@ -11419,6 +11474,202 @@ const ICONOS = {
 const TABS = [["hoy", "Hoy"], ["anot", "Gastos"], ["rep", "Personas"], ["mas", "Más"]];
 
 // Pantalla "Más": lo que se usa de vez en cuando
+// Pantalla: simulador del crédito de la casa y su cuota en el flujo
+const ESC_CREDITO = [
+  ["cons", "Conservador", "Los sueldos empatan la inflación", 0, 0],
+  ["opt", "Optimista", "Los sueldos le ganan (pega el tope)", 0, 1],
+  ["pes", "Pesimista", "Los sueldos quedan abajo", 0, -0.8],
+];
+function CreditoCasa({ cfg, movs, onAplicar, onCerrar }) {
+  const prestamos = (movs || []).filter((m) => m.tipo === "gasto" && m.recurrente && m.categoria === "Préstamos");
+  const yaIdx = prestamos.find((m) => m.indexa) || null;
+  const porNombre = prestamos.find((m) => /hipotec|casa|procrear|vivienda/i.test(m.detalle || ""));
+  const sueldo = (movs || []).find((m) => m.id === "in_sueldo" || (m.tipo === "ingreso" && m.recurrente));
+  const ini = (yaIdx && yaIdx.indexa) || cfg.creditoCasa || {};
+  const [h, setH] = useState({
+    base: ini.base || "", mesBase: ini.mesBase || sumaMes(mesDeHoy(), 1), nroBase: ini.nroBase || "",
+    plazo: ini.plazo || 240, tna: ini.tna ?? 0, modo: ini.modo || "hogar", semestral: !!ini.semestral,
+    cer: ini.cer ?? 2.5, cvs: ini.cvs ?? 2.5,
+    ingreso: ini.ingreso || (sueldo ? Math.round(+sueldo.monto || 0) : ""),
+  });
+  const [movId, setMovId] = useState((yaIdx || porNombre || {}).id || "");
+  const [ver, setVer] = useState(12);
+  const set = (k, v) => setH((x) => ({ ...x, [k]: v }));
+  const filas = useMemo(() => cronoHogar({ ...h, base: +h.base, nroBase: +h.nroBase || 1 }, 60), [h]);
+  const vis = filas.slice(0, ver);
+  const ingreso = +h.ingreso || 0;
+  const ok = +h.base > 0 && +h.plazo > 0;
+  const c = coefHogar(h);
+  const esc = (d) => { set("cvs", Math.round(((+h.cer || 0) + d) * 100) / 100); };
+  const num = (k, label, extra) => (
+    <label style={{ display: "block", flex: 1, minWidth: 0 }}>
+      <span style={{ display: "block", fontSize: 12.5, color: T.suave, marginBottom: 4 }}>{label}</span>
+      <input inputMode="decimal" value={h[k]} onChange={(e) => set(k, e.target.value.replace(",", "."))}
+        style={{ width: "100%", fontSize: 16 }} {...(extra || {})} />
+    </label>
+  );
+  // Gráfico: cuota (base 100) vs inflación acumulada (base 100)
+  const graf = (() => {
+    const g = filas.slice(0, Math.max(ver, 2));
+    if (g.length < 2) return null;
+    const W = 340, H = 150, P = 26;
+    const ys = g.flatMap((x) => [x.cuota / g[0].cuota * 100, x.inf * 100]);
+    const lo = Math.min(...ys, 100), hi = Math.max(...ys, 101);
+    const X = (i) => P + (i / (g.length - 1)) * (W - P - 8);
+    const Y = (v) => H - 18 - ((v - lo) / (hi - lo)) * (H - 30);
+    const linea = (fn) => g.map((x, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(fn(x)).toFixed(1)}`).join(" ");
+    return (
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Cuota proyectada contra inflación acumulada">
+        <line x1={P} x2={W - 8} y1={Y(100)} y2={Y(100)} stroke={T.linea} />
+        <text x={2} y={Y(100) + 4} fontSize="10" fill={T.suave}>100</text>
+        <text x={2} y={Y(hi) + 8} fontSize="10" fill={T.suave}>{Math.round(hi)}</text>
+        <path d={linea((x) => x.inf * 100)} fill="none" stroke="#C9822B" strokeWidth="2" strokeDasharray="4 3" />
+        <path d={linea((x) => x.cuota / g[0].cuota * 100)} fill="none" stroke={T.verde} strokeWidth="2.4" />
+        <text x={P} y={H - 3} fontSize="10" fill={T.suave}>{cortoSueldo(g[0].mk)}</text>
+        <text x={W - 8} y={H - 3} fontSize="10" fill={T.suave} textAnchor="end">{cortoSueldo(g[g.length - 1].mk)}</text>
+      </svg>
+    );
+  })();
+  return (
+    <div className="hoja" style={{ position: "fixed", inset: 0, zIndex: 50, background: T.fondo, overflowY: "auto" }}>
+      <div style={{ padding: "14px 16px 40px", maxWidth: 560, margin: "0 auto" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button onClick={onCerrar} aria-label="Volver" style={{ minWidth: 44, minHeight: 44, fontSize: 22 }}>‹</button>
+          <div style={{ fontSize: 19, fontWeight: 660 }}>Crédito de la casa</div>
+        </div>
+        <div style={{ fontSize: 13, color: T.suave, marginTop: 2, lineHeight: 1.45 }}>
+          Proyectá la cuota de un Procrear (Hog.Ar o Casa Propia) y usala en tu flujo: cada mes se calcula sola.
+        </div>
+
+        <div className="card" style={{ padding: 14, marginTop: 12 }}>
+          <div style={{ display: "flex", gap: 10 }}>
+            {num("base", "Cuota conocida ($)")}
+            <label style={{ display: "block", flex: 1 }}>
+              <span style={{ display: "block", fontSize: 12.5, color: T.suave, marginBottom: 4 }}>Se paga en el</span>
+              <select value={h.mesBase} onChange={(e) => set("mesBase", e.target.value)} style={{ width: "100%", fontSize: 16 }}>
+                {Array.from({ length: 6 }, (_, i) => sumaMes(mesDeHoy(), i - 1)).map((mk) => (
+                  <option key={mk} value={mk}>{nombreSueldo(mk)}</option>))}
+              </select>
+            </label>
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+            {num("nroBase", "N° de esa cuota")}
+            {num("plazo", "Plazo (cuotas)")}
+            {num("tna", "TNA %")}
+          </div>
+          <div style={{ fontSize: 12.5, color: T.suave, margin: "12px 0 6px" }}>Cómo ajusta</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button className={"chip sm" + (h.modo === "hogar" ? " on" : "")} onClick={() => set("modo", "hogar")}>Hog.Ar (mensual)</button>
+            <button className={"chip sm" + (h.modo === "casapropia" ? " on" : "")} onClick={() => set("modo", "casapropia")}>Casa Propia</button>
+            {h.modo === "casapropia" && (
+              <button className={"chip sm" + (h.semestral ? " on" : "")} onClick={() => set("semestral", !h.semestral)}>Ajusta cada 6 meses</button>
+            )}
+          </div>
+          <div style={{ fontSize: 12, color: T.suave, marginTop: 7, lineHeight: 1.45 }}>
+            {h.modo === "hogar"
+              ? "Sube lo que suben los salarios (CVS), con tope en inflación (CER) + 2% anual."
+              : "Sube lo menor entre la inflación y el 90% de la suba de salarios (promedio de 12 meses)."}
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: 14, marginTop: 12 }}>
+          <div style={{ fontSize: 15, fontWeight: 650 }}>Cómo imaginás los próximos meses</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 9 }}>
+            {ESC_CREDITO.map(([id, n, d, , dv]) => (
+              <button key={id} className={"chip sm" + (Math.abs((+h.cvs || 0) - ((+h.cer || 0) + dv)) < 0.001 ? " on" : "")}
+                onClick={() => esc(dv)} title={d}>{n}</button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+            {num("cer", "Inflación por mes %")}
+            {num("cvs", "Suba de salarios por mes %")}
+          </div>
+          <div className="num" style={{ fontSize: 13, marginTop: 9 }}>
+            La cuota sube <b>{((c - 1) * 100).toFixed(2).replace(".", ",")}%</b> por mes{h.modo === "casapropia" && h.semestral ? " (se aplica cada 6 meses)" : ""}.
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 10 }}>{num("ingreso", "Tu ingreso por mes ($)")}</div>
+        </div>
+
+        {ok && filas.length > 0 && (
+          <>
+            <div className="card" style={{ padding: 14, marginTop: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={{ fontSize: 15, fontWeight: 650 }}>Cuota vs. inflación</span>
+                <span style={{ display: "flex", gap: 6 }}>
+                  {[12, 24, 60].map((n) => (
+                    <button key={n} className={"chip sm" + (ver === n ? " on" : "")} onClick={() => setVer(n)}>{n}m</button>))}
+                </span>
+              </div>
+              <div style={{ marginTop: 8 }}>{graf}</div>
+              <div style={{ display: "flex", gap: 14, fontSize: 12, color: T.suave, marginTop: 4 }}>
+                <span><span style={{ color: T.verde, fontWeight: 700 }}>━</span> Tu cuota</span>
+                <span><span style={{ color: "#C9822B", fontWeight: 700 }}>┅</span> Inflación acumulada</span>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: "6px 0", marginTop: 12, overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 380 }}>
+                <thead>
+                  <tr style={{ color: T.suave, textAlign: "right" }}>
+                    <th style={{ textAlign: "left", padding: "8px 10px", fontWeight: 600 }}>N°</th>
+                    <th style={{ textAlign: "left", padding: "8px 4px", fontWeight: 600 }}>Sueldo</th>
+                    <th style={{ padding: "8px 4px", fontWeight: 600 }}>Coef.</th>
+                    <th style={{ padding: "8px 4px", fontWeight: 600 }}>Cuota</th>
+                    <th style={{ padding: "8px 4px", fontWeight: 600 }}>Saldo</th>
+                    <th style={{ padding: "8px 10px", fontWeight: 600 }}>% ingreso</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vis.map((x) => {
+                    const ingMes = ingreso ? ingreso * Math.pow(1 + (+h.cvs || 0) / 100, x.k) : 0;
+                    return (
+                      <tr key={x.k} className="num" style={{ borderTop: `1px solid ${T.linea}`, textAlign: "right" }}>
+                        <td style={{ textAlign: "left", padding: "7px 10px" }}>{x.nro}</td>
+                        <td style={{ textAlign: "left", padding: "7px 4px" }}>{cortoSueldo(x.mk)}</td>
+                        <td style={{ padding: "7px 4px", color: x.coef === 1 ? T.tenue : T.tinta }}>{x.coef.toFixed(4)}</td>
+                        <td style={{ padding: "7px 4px", fontWeight: 620 }}>{plata(Math.round(x.cuota))}</td>
+                        <td style={{ padding: "7px 4px" }}>{corta(x.saldo)}</td>
+                        <td style={{ padding: "7px 10px" }}>{ingMes ? `${((x.cuota / ingMes) * 100).toFixed(1).replace(".", ",")}%` : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div style={{ fontSize: 11.5, color: T.suave, padding: "6px 10px 4px", lineHeight: 1.45 }}>
+                El % del ingreso supone que tu sueldo sube lo mismo que los salarios que estimaste.
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: 14, marginTop: 12 }}>
+              <div style={{ fontSize: 15, fontWeight: 650 }}>Usarlo en tu flujo</div>
+              {prestamos.length ? (
+                <>
+                  <div style={{ fontSize: 12.5, color: T.suave, marginTop: 3 }}>¿Cuál de tus préstamos es?</div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                    {prestamos.map((m) => (
+                      <button key={m.id} className={"chip sm" + (movId === m.id ? " on" : "")} onClick={() => setMovId(m.id)}>{m.detalle}</button>))}
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 12.5, color: T.suave, marginTop: 3 }}>Se va a crear un fijo nuevo: “Crédito de la casa”.</div>
+              )}
+              <button className="btn" disabled={!ok}
+                onClick={() => onAplicar({ ...h, base: +h.base, nroBase: +h.nroBase || 1, plazo: +h.plazo, tna: +h.tna || 0,
+                  cer: +h.cer || 0, cvs: +h.cvs || 0, ingreso: +h.ingreso || 0 }, movId)}
+                style={{ width: "100%", marginTop: 12, minHeight: 46 }}>
+                {yaIdx ? "Actualizar la cuota en mi flujo" : "Que se calcule sola en mi flujo"}
+              </button>
+              <div style={{ fontSize: 12, color: T.suave, marginTop: 7, lineHeight: 1.45 }}>
+                Desde el {nombreSueldo(h.mesBase)} la cuota de cada mes sale de esta tabla. Cuando sepas la cuota real de un mes, ponela acá arriba y se recalcula lo que sigue.
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Mas({ opciones }) {
   return (
     <div style={{ padding: 16, paddingBottom: 30 }}>
@@ -11896,6 +12147,7 @@ export default function App() {
     setCfgRaw(limpio); persistir(limpio, movs);
   };
   const setM = (m) => { setMovs(m); persistir(cfg, m); };
+  const [verCredito, setVerCredito] = useState(false);
 
   // Gastos que llegaron por el Atajo (Siri): se levantan de la bandeja y pasan al anotador
   const cfgRef = useRef(cfg); cfgRef.current = cfg;
@@ -12315,6 +12567,19 @@ export default function App() {
           abrirPlan={abrirPlan} onPlanAbierto={() => setAbrirPlan(null)} />
       )}
       {tab === "inv" && <Invertido cfg={cfg} setCfg={setCfg} tc={cfgTC.tc} />}
+      {verCredito && (
+        <CreditoCasa cfg={cfg} movs={movs} onCerrar={() => setVerCredito(false)}
+          onAplicar={(hh, id) => {
+            const nuevo = !movs.some((m) => m.id === id);
+            const mv = { id: nuevo ? "m" + Date.now() : id, tipo: "gasto", recurrente: true, medio: "efectivo", moneda: "ARS",
+                         categoria: "Préstamos", detalle: "Crédito de la casa", pagadoPor: "yo", auto: true };
+            const m2 = nuevo ? [...movs, { ...mv, monto: hh.base, indexa: hh }]
+              : movs.map((m) => (m.id === id ? { ...m, monto: hh.base, indexa: hh } : m));
+            const c2 = { ...cfg, creditoCasa: hh };
+            setMovs(m2); setCfgRaw(c2); persistir(c2, m2);
+            setVerCredito(false);
+          }} />
+      )}
       {tab === "mas" && (
         <Mas opciones={[
           [["inv", "Invierto", "Plazos fijos, dólares, FCI", () => setTab("inv")],
@@ -12322,7 +12587,8 @@ export default function App() {
           [["movs", "Todos los movimientos", "Fijos, cuotas e ingresos cargados", () => setTab("movs")],
            ["tarj", "Mis medios de pago", "Tarjetas, cierres y vencimientos", () => setVerMedios(true)],
            ["imp", "Importar un resumen", "PDF de la tarjeta", () => setVerImportar(true)],
-           ["fin", "Financiar una compra", "Cuotas, tasas y qué conviene", () => setVerFinanciar(true)]],
+           ["fin", "Financiar una compra", "Cuotas, tasas y qué conviene", () => setVerFinanciar(true)],
+           ["casa", "Crédito de la casa", "Cuota Procrear por Hog.Ar o Casa Propia", () => setVerCredito(true)]],
           [["aj", "Ajustes", "Día de cobro, letra grande, paquetes, backup", () => setVerAjustes(true)],
            ["cta", "Mi cuenta", perfil ? "@" + perfil.usuario : "", () => setVerCuenta(true)]],
         ]} />
