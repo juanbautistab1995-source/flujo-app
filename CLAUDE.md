@@ -47,7 +47,7 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
 - **Hoy por sueldo** (`NavSueldo`, `ListaSueldos`, `ComoSale`, `TarjetaDetalle`, `ProximosSueldos`): se mira un sueldo por vez (‹ ›, lista);
   la proyección se calcula siempre a 12 sueldos. Falta pagar / falta cobrar tienen botones para marcar al toque (usan `ajustar`, `pagarVarios`, `liquidar`).
   Gastos también se mira por sueldo, con "Lo que viene en este sueldo" (sale de `filas`) y filtros por tipo. Menú: Hoy · Gastos · Personas · Más.
-- **Hoy simple** (`PanelSueldo` + `Apartados`, `Comprometido`, `ProximoParaGastar`): el número grande es lo que podés gastar (`libre`), no el saldo.
+- **Hoy simple** (`PanelSueldo` + `Apartados`, `Comprometido`, `ProximoParaGastar`): en el sueldo en curso el número grande es "Hoy tenés" (`saldoHoy`, lo real) y abajo, separado, "Falta pagar" y "Libre para gastar" (`libre`, lo planeado; abre `DesgloseSueldo`). No mezclar real y planeado en un mismo número. En los sueldos que vienen el número grande sigue siendo "para gastar".
   Abajo: lo apartado, lo comprometido (tarjetas y fijos que faltan en este sueldo y los del próximo; cada tarjeta se abre ahí y lleva a `TarjetaDetalle`;
   el buscador busca en todas y suma) y lo que vas a tener desde el próximo sueldo (saldo de ese período + estimaciones en efectivo). El resto, en "Ver detalle por sueldo".
 - **De dónde sale** (`DesgloseSueldo`, botón "¿De dónde sale?" en el número grande de Hoy y de cada sueldo): en la cuenta hoy (o lo que arrastrás) + lo que falta entrar − lo que falta salir = el número. En el sueldo en curso cada cosa se marca ahí. Las tarjetas se abren en el lugar. Los reintegros se ven ahí, en Falta cobrar (si van a la cuenta) y en el detalle de la tarjeta.
