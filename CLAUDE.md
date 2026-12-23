@@ -80,6 +80,7 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
   se supone la única tarjeta asociada a MP y queda una nota, o no toca el saldo. `supabase/atajo_comprobantes.sql` amplía el largo del texto (1500).
 - **Meta de ahorro** (`cfg.meta`, `estadoMeta`): lee `reservasUsd` y las compras de dólares programadas (`tipo: "ahorro"`); no cambia la proyección.
 - **Presupuestos** (`cfg.presupuestos = [{k: "cat:…" | "txt:…" | "med:efectivo", monto}]`): topes por sueldo sobre lo anotado en Gastos (solo la parte propia). `med:efectivo` = todo lo pagado en efectivo o débito.
+- **Crédito de la casa** (Más → "Crédito de la casa", `CreditoCasa`, `coefHogar`, `cronoHogar`, `cuotaIndexadaEn`): Procrear por Hog.Ar (min(CVS, CER·1,00165) por mes) o Casa Propia (min(CER, 0,9·CVS), opcional cada 6 meses) con estimaciones mensuales. Un préstamo recurrente con `mv.indexa` toma la cuota de cada mes del cronograma en `montoEnMes`; sin `indexa` nada cambia. `cfg.creditoCasa` guarda el formulario.
 - **Escenarios** (`cfg.escenarios`) son una capa ficticia: nunca tocan los movimientos reales.
 
 ## Reglas de trabajo
