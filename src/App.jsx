@@ -5730,6 +5730,7 @@ function TarjetaDetalle({ medio, f, filas, mesAct, onPagarVarios, onImportar, on
 // Cómo sale la plata de un sueldo: efectivo/débito y cada tarjeta, con su vencimiento
 function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, onImportar, onDesmarcar }) {
   const [abierto, setAbierto] = useState(null);
+  const [verPagadas, setVerPagadas] = useState(false);
   const [tarjeta, setTarjeta] = useState(null);
   if (!f) return null;
   const hoy = hoyISO();
@@ -5753,6 +5754,16 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
     // La marcaste pagada a mano: no desaparece, queda tachada con la opción de desmarcarla
     const marcados = f.items.filter((x) => (x.mv.medio || "efectivo") === m.id && x.saldado && !x.autoPagado
       && !x.ingreso && !x.devolucion && (x.base || 0) > 0);
+    // Vencida en este sueldo: la doy por pagada (tu saldo ya la tiene descontada)
+    const autos = f.items.filter((x) => (x.mv.medio || "efectivo") === m.id && x.autoPagado
+      && !x.ingreso && !x.devolucion && (x.base || 0) > 0);
+    if (monto <= 0 && !marcados.length && autos.length && f.mk === mesAct) {
+      const cA = ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === f.mk);
+      rows.push({ id: m.id, nombre: m.nombre || m.corto, color: COLORES_MEDIO[i % COLORES_MEDIO.length],
+                  sub: cA ? `venció el ${ddmm(cA.vto)}` : "venció", monto: autos.reduce((a, x) => a + (x.base || 0), 0),
+                  items: itemsDe(m.id), pagada: true, vto: cA ? cA.vto : "9" });
+      return;
+    }
     if (monto <= 0 && !marcados.length) return;
     const cs = ciclosDe(m);
     const c = cs.find((x) => x.vto && periodoDe(x.vto) === f.mk);
@@ -5772,8 +5783,11 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
   if (!rows.length) return null;
   const [ef, ...tarj] = rows[0].id === "efectivo" ? rows : [null, ...rows];
   tarj.sort((a, b) => (a.vto < b.vto ? -1 : 1));
-  const orden = ef ? [ef, ...tarj] : tarj;
-  const total = orden.filter((x) => !x.pagada).reduce((a, x) => a + x.monto, 0);
+  const todas = ef ? [ef, ...tarj] : tarj;
+  // Lo ya pagado no se queda en el medio: va abajo, plegado
+  const orden = todas.filter((x) => !x.pagada);
+  const pagadas = todas.filter((x) => x.pagada);
+  const total = orden.reduce((a, x) => a + x.monto, 0);
   return (
     <div className="card" style={{ padding: "13px 15px 6px", marginTop: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
@@ -5827,6 +5841,29 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
           </div>
         );
       })}
+      {!orden.length && <div style={{ fontSize: 13, color: T.suave, padding: "8px 0 10px" }}>No falta pagar nada.</div>}
+      {pagadas.length > 0 && (
+        <div style={{ borderTop: `1px solid ${T.linea}` }}>
+          <button onClick={() => setVerPagadas(!verPagadas)} aria-expanded={verPagadas}
+            style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", fontSize: 13, color: T.suave, textAlign: "left" }}>
+            <span>Ya pagaste en este sueldo · {pagadas.length} {verPagadas ? "▾" : "▸"}</span>
+            <span className="num">{corta(pagadas.reduce((a, x) => a + x.monto, 0))}</span>
+          </button>
+          {verPagadas && pagadas.map((r) => (
+            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 0 10px" }}>
+              <span aria-hidden="true" style={{ width: 26, height: 18, borderRadius: 4, background: r.color, flex: "none", opacity: 0.6 }} />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, color: T.suave }}>{r.nombre}</span>
+                <span style={{ display: "block", fontSize: 12, color: T.tenue }}>{r.sub}</span>
+                {r.desmarcar && (
+                  <button onClick={r.desmarcar} style={{ fontSize: 12, color: T.ambar, fontWeight: 600, minHeight: 30 }}>No la pagué todavía · desmarcar</button>
+                )}
+              </span>
+              <span className="num" style={{ fontSize: 13.5, color: T.suave, textDecoration: "line-through" }}>{plata(r.monto)}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {tarjeta && (
         <TarjetaDetalle medio={medios.find((m) => m.id === tarjeta.id)} color={tarjeta.color} f={f} filas={filas} mesAct={mesAct}
           onPagarVarios={onPagarVarios} onImportar={onImportar ? () => { setTarjeta(null); onImportar(); } : null}
@@ -11787,7 +11824,7 @@ function CreditoCasa({ cfg, movs, onAplicar, onCerrar }) {
     );
   })();
   return (
-    <div className="hoja" style={{ position: "fixed", inset: 0, zIndex: 50, background: T.fondo, overflowY: "auto" }}>
+    <div className="hoja" style={{ position: "fixed", inset: 0, zIndex: 95, background: T.papel, color: T.tinta, overflowY: "auto" }}>
       <div style={{ padding: "14px 16px 40px", maxWidth: 560, margin: "0 auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <button onClick={onCerrar} aria-label="Volver" style={{ minWidth: 44, minHeight: 44, fontSize: 22 }}>‹</button>
