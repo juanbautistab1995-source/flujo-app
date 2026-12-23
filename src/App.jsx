@@ -11474,6 +11474,30 @@ const ICONOS = {
 const TABS = [["hoy", "Hoy"], ["anot", "Gastos"], ["rep", "Personas"], ["mas", "Más"]];
 
 // Pantalla "Más": lo que se usa de vez en cuando
+// Índices reales (api/indices.js): variaciones mensuales en %. El mes en curso todavía no cerró: no cuenta.
+function promedioIndice(lista, n) {
+  const hoyMes = hoyISO().slice(0, 7);
+  const l = (lista || []).filter((x) => x && x.mes < hoyMes && isFinite(+x.var)).slice(-n);
+  if (!l.length) return null;
+  return Math.round((l.reduce((a, x) => a + +x.var, 0) / l.length) * 100) / 100;
+}
+// Lo que se usa para proyectar: Hog.Ar sigue el último trimestre; Casa Propia, el promedio de 12 meses
+function indicesSugeridos(datos, modo) {
+  if (!datos || !datos.ok) return null;
+  const n = modo === "casapropia" ? 12 : 3;
+  const cer = promedioIndice(datos.cer, n), cvs = promedioIndice(datos.cvs, n);
+  if (cer == null || cvs == null) return null;
+  const ult = (l) => { const x = (l || []).filter((y) => y.mes < hoyISO().slice(0, 7)); return x.length ? x[x.length - 1].mes : null; };
+  return { cer, cvs, n, hastaCer: ult(datos.cer), hastaCvs: ult(datos.cvs), al: datos.al || hoyISO() };
+}
+async function traerIndices() {
+  try {
+    const r = await fetch("/api/indices");
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
+}
+
 // Pantalla: simulador del crédito de la casa y su cuota en el flujo
 const ESC_CREDITO = [
   ["cons", "Conservador", "Los sueldos empatan la inflación", 0, 0],
@@ -11489,22 +11513,27 @@ function CreditoCasa({ cfg, movs, onAplicar, onCerrar }) {
   const [h, setH] = useState({
     base: ini.base || "", mesBase: ini.mesBase || sumaMes(mesDeHoy(), 1), nroBase: ini.nroBase || "",
     plazo: ini.plazo || 240, tna: ini.tna ?? 0, modo: ini.modo || "hogar", semestral: !!ini.semestral,
-    cer: ini.cer ?? 2.5, cvs: ini.cvs ?? 2.5,
+    cer: ini.cer ?? 2.5, cvs: ini.cvs ?? 2.5, auto: !!ini.auto,
     ingreso: ini.ingreso || (sueldo ? Math.round(+sueldo.monto || 0) : ""),
   });
   const [movId, setMovId] = useState((yaIdx || porNombre || {}).id || "");
+  const [reales, setReales] = useState(null);   // null = cargando, {ok:false} = no se pudo
+  useEffect(() => { let vivo = true; traerIndices().then((d) => { if (vivo) setReales(d || { ok: false }); }); return () => { vivo = false; }; }, []);
   const [ver, setVer] = useState(12);
   const set = (k, v) => setH((x) => ({ ...x, [k]: v }));
+  const sug = indicesSugeridos(reales, h.modo);
+  const usandoReales = sug && h.auto && Math.abs(+h.cer - sug.cer) < 0.005 && Math.abs(+h.cvs - sug.cvs) < 0.005;
   const filas = useMemo(() => cronoHogar({ ...h, base: +h.base, nroBase: +h.nroBase || 1 }, 60), [h]);
   const vis = filas.slice(0, ver);
   const ingreso = +h.ingreso || 0;
   const ok = +h.base > 0 && +h.plazo > 0;
   const c = coefHogar(h);
-  const esc = (d) => { set("cvs", Math.round(((+h.cer || 0) + d) * 100) / 100); };
+  const esc = (d) => { setH((x) => ({ ...x, cvs: Math.round(((+x.cer || 0) + d) * 100) / 100, auto: false })); };
   const num = (k, label, extra) => (
     <label style={{ display: "block", flex: 1, minWidth: 0 }}>
       <span style={{ display: "block", fontSize: 12.5, color: T.suave, marginBottom: 4 }}>{label}</span>
-      <input inputMode="decimal" value={h[k]} onChange={(e) => set(k, e.target.value.replace(",", "."))}
+      <input inputMode="decimal" value={h[k]} onChange={(e) => { const v = e.target.value.replace(",", ".");
+        setH((x) => ({ ...x, [k]: v, ...(k === "cer" || k === "cvs" ? { auto: false } : {}) })); }}
         style={{ width: "100%", fontSize: 16 }} {...(extra || {})} />
     </label>
   );
@@ -11574,6 +11603,25 @@ function CreditoCasa({ cfg, movs, onAplicar, onCerrar }) {
 
         <div className="card" style={{ padding: 14, marginTop: 12 }}>
           <div style={{ fontSize: 15, fontWeight: 650 }}>Cómo imaginás los próximos meses</div>
+          <div style={{ marginTop: 9, padding: "10px 12px", borderRadius: 12, background: usandoReales ? "#DDEFE4" : "#F1F4EF", fontSize: 13, lineHeight: 1.45 }}>
+            {reales == null ? "Buscando los datos reales de inflación y salarios…"
+              : !sug ? "No pude traer los datos reales ahora. Podés usar tus estimaciones."
+              : (
+                <>
+                  <b>Datos reales</b> ({h.modo === "casapropia" ? "promedio de 12 meses" : "últimos 3 meses"}):
+                  inflación <b className="num">{String(sug.cer).replace(".", ",")}%</b> y salarios <b className="num">{String(sug.cvs).replace(".", ",")}%</b> por mes.
+                  <span style={{ display: "block", fontSize: 11.5, color: T.suave, marginTop: 2 }}>
+                    Inflación (CER, BCRA) hasta {sug.hastaCer ? sug.hastaCer.slice(5, 7) + "/" + sug.hastaCer.slice(0, 4) : "—"} · salarios (CVS, INDEC) hasta {sug.hastaCvs ? sug.hastaCvs.slice(5, 7) + "/" + sug.hastaCvs.slice(0, 4) : "—"}
+                  </span>
+                  {usandoReales ? (
+                    <span style={{ display: "block", marginTop: 6, fontWeight: 620, color: "#2E5A47" }}>✓ Usando los datos reales: se actualizan solos cada semana.</span>
+                  ) : (
+                    <button className="chip sm on" style={{ marginTop: 8 }}
+                      onClick={() => setH((x) => ({ ...x, cer: sug.cer, cvs: sug.cvs, auto: true }))}>Usar los datos reales</button>
+                  )}
+                </>
+              )}
+          </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 9 }}>
             {ESC_CREDITO.map(([id, n, d, , dv]) => (
               <button key={id} className={"chip sm" + (Math.abs((+h.cvs || 0) - ((+h.cer || 0) + dv)) < 0.001 ? " on" : "")}
@@ -11655,7 +11703,8 @@ function CreditoCasa({ cfg, movs, onAplicar, onCerrar }) {
               )}
               <button className="btn" disabled={!ok}
                 onClick={() => onAplicar({ ...h, base: +h.base, nroBase: +h.nroBase || 1, plazo: +h.plazo, tna: +h.tna || 0,
-                  cer: +h.cer || 0, cvs: +h.cvs || 0, ingreso: +h.ingreso || 0 }, movId)}
+                  cer: +h.cer || 0, cvs: +h.cvs || 0, ingreso: +h.ingreso || 0, auto: !!usandoReales,
+                  al: usandoReales ? sug.al : (ini.al || null) }, movId)}
                 style={{ width: "100%", marginTop: 12, minHeight: 46 }}>
                 {yaIdx ? "Actualizar la cuota en mi flujo" : "Que se calcule sola en mi flujo"}
               </button>
@@ -12148,6 +12197,23 @@ export default function App() {
   };
   const setM = (m) => { setMovs(m); persistir(cfg, m); };
   const [verCredito, setVerCredito] = useState(false);
+  // Crédito de la casa con datos reales: una vez por semana trae CER y salarios y recalcula la cuota
+  useEffect(() => {
+    const cc = cfg.creditoCasa;
+    if (cargando || !cc || !cc.auto) return;
+    const dias = cc.al ? (Date.now() - new Date(cc.al + "T12:00:00")) / 86400000 : 99;
+    if (dias < 7) return;
+    let vivo = true;
+    traerIndices().then((d) => {
+      const sg = indicesSugeridos(d, cc.modo);
+      if (!vivo || !sg) return;
+      const hh = { ...cc, cer: sg.cer, cvs: sg.cvs, al: sg.al };
+      const m2 = movs.map((m) => (m.indexa && m.indexa.auto ? { ...m, indexa: { ...m.indexa, cer: sg.cer, cvs: sg.cvs, al: sg.al } } : m));
+      const c2 = { ...cfg, creditoCasa: hh };
+      setMovs(m2); setCfgRaw(c2); persistir(c2, m2);
+    });
+    return () => { vivo = false; };
+  }, [cargando, cfg.creditoCasa && cfg.creditoCasa.al, cfg.creditoCasa && cfg.creditoCasa.auto]);
 
   // Gastos que llegaron por el Atajo (Siri): se levantan de la bandeja y pasan al anotador
   const cfgRef = useRef(cfg); cfgRef.current = cfg;

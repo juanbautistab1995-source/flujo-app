@@ -81,6 +81,7 @@ Idioma de la UI y de los mensajes: español rioplatense, informal y corto.
 - **Meta de ahorro** (`cfg.meta`, `estadoMeta`): lee `reservasUsd` y las compras de dólares programadas (`tipo: "ahorro"`); no cambia la proyección.
 - **Presupuestos** (`cfg.presupuestos = [{k: "cat:…" | "txt:…" | "med:efectivo", monto}]`): topes por sueldo sobre lo anotado en Gastos (solo la parte propia). `med:efectivo` = todo lo pagado en efectivo o débito.
 - **Crédito de la casa** (Más → "Crédito de la casa", `CreditoCasa`, `coefHogar`, `cronoHogar`, `cuotaIndexadaEn`): Procrear por Hog.Ar (min(CVS, CER·1,00165) por mes) o Casa Propia (min(CER, 0,9·CVS), opcional cada 6 meses) con estimaciones mensuales. Un préstamo recurrente con `mv.indexa` toma la cuota de cada mes del cronograma en `montoEnMes`; sin `indexa` nada cambia. `cfg.creditoCasa` guarda el formulario.
+- **Índices reales** (`api/indices.js`, función de Vercel, datos públicos de apis.datos.gob.ar, sin claves): CER y CVS mensuales. Busca las series por nombre (o `SERIE_CER`/`SERIE_CVS` en Vercel). Con `creditoCasa.auto` la app los vuelve a traer cada 7 días y actualiza `indexa` (Hog.Ar: promedio 3 meses; Casa Propia: 12).
 - **Escenarios** (`cfg.escenarios`) son una capa ficticia: nunca tocan los movimientos reales.
 
 ## Reglas de trabajo
