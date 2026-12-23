@@ -1177,6 +1177,12 @@ const esEstimacion = (mv) =>
 // Reintegros del banco: "gastás X con la tarjeta Y y te devuelven Z%, con tope".
 // El crédito entra en el resumen, así que baja lo que pagás de esa tarjeta.
 // Si solo cargás el tope, se toma como un reintegro fijo.
+// En el form: si no elegiste, con tarjeta el reintegro va al resumen; con efectivo, a la caja
+function destinoDevDe(f) {
+  if (f.devDestino === "tarjeta" || f.devDestino === "caja") return f.devDestino;
+  return f.medio && f.medio !== "efectivo" ? "tarjeta" : "caja";
+}
+
 function devolucionDe(mv, tc, medios, mk) {
   if (!mv || mv.tipo !== "gasto" || mv.pagadoPor === "otro") return 0;
   const pct = +mv.devPct || 0, tope = +mv.devTope || 0;
@@ -4443,8 +4449,8 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
     consume: "",
     devPct: "",
     devTope: "",
-    devMes: "mismo",
-    devDestino: "caja",
+    devMes: "",
+    devDestino: "",
     manual: true,
     paraMes: "mismo",
     ...inicial,
@@ -4593,7 +4599,7 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
       if (+f.devPct > 0) mv.devPct = +f.devPct;
       if (+f.devTope > 0) mv.devTope = +f.devTope;
       mv.devMes = f.devMes === "siguiente" ? "siguiente" : "mismo";
-      mv.devDestino = f.devDestino === "tarjeta" ? "tarjeta" : "caja";
+      mv.devDestino = destinoDevDe(f);
     }
     if (f.tipo === "ahorro") {
       mv.montoUsd = Math.round(usdFinal * 100) / 100;
@@ -5061,7 +5067,7 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
           const pct = +f.devPct || 0, tope = +f.devTope || 0;
           const dev = pct > 0 ? Math.min(bruto * pct / 100, tope > 0 ? tope : Infinity) : tope;
           const hay = pct > 0 || tope > 0;
-          const aCajaTop = (f.devDestino || "caja") !== "tarjeta";
+          const aCajaTop = destinoDevDe(f) === "caja";
           // A la caja entra el día de la compra; al resumen, en el mes que lo pagás
           const mesRef = aCajaTop ? periodoDe(f.fecha || hoyISO()) : mesPago;
           const mesDev = mesRef ? (f.devMes === "siguiente" ? sumaMes(mesRef, 1) : mesRef) : null;
@@ -5084,25 +5090,24 @@ function FormMov({ inicial, medios, personas, onGuardar, onBorrar, onCerrar, tcR
                 ))}
               </div>
               {hay && (() => {
-                const aCaja = (f.devDestino || "caja") !== "tarjeta";
+                const aCaja = destinoDevDe(f) === "caja";
                 const med = medios.find((x) => x.id === f.medio);
                 return (
                   <>
                     <label className="lbl" style={{ marginTop: 14 }}>¿Dónde te lo acreditan?</label>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {[["caja", "A mi caja de ahorro"], ["tarjeta", "Al resumen de la tarjeta"]].map(([v, n]) => (
-                        <button key={v} className={"chip sm" + ((f.devDestino || "caja") === v ? " on" : "")}
-                          onClick={() => { set("devDestino", v);
-                                           set("devMes", v === "caja" ? "mismo" : "siguiente"); }}>{n}</button>
+                        <button key={v} className={"chip sm" + (destinoDevDe(f) === v ? " on" : "")}
+                          onClick={() => { set("devDestino", v); set("devMes", "mismo"); }}>{n}</button>
                       ))}
                     </div>
 
                     <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
                       {(aCaja
                         ? [["mismo", "El mismo día"], ["siguiente", "Al mes siguiente"]]
-                        : [["siguiente", "En el resumen siguiente"], ["mismo", "En este mismo resumen"]]
+                        : [["mismo", "En este mismo resumen"], ["siguiente", "En el resumen siguiente"]]
                       ).map(([v, n]) => (
-                        <button key={v} className={"chip sm" + ((f.devMes || "siguiente") === v ? " on" : "")}
+                        <button key={v} className={"chip sm" + ((f.devMes || "mismo") === v ? " on" : "")}
                           onClick={() => set("devMes", v)}>{n}</button>
                       ))}
                     </div>
@@ -5925,12 +5930,24 @@ function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
 // Cuánto podés gastar por día de la cuenta. El número del día se calcula con lo que tenías
 // al arrancar hoy (sumando lo que ya gastaste hoy), así no se achica a medida que gastás.
 // Si te pasás, el exceso sale de los días que quedan: "mañana" es lo que te queda por día desde mañana.
+// Lo que todavía no entró y no es seguro (una venta, un reintegro, lo que te pasa alguien):
+// no cuenta para lo que podés gastar hasta que lo marcás. El sueldo y los fijos sí cuentan.
+function porConfirmarDe(mes) {
+  if (!mes) return { total: 0, lista: [] };
+  const lista = [
+    ...mes.items.filter((x) => x.ingreso && x.monto > 0 && !x.mv.recurrente && !x.mv.apartado && !x.devolucion),
+    ...mes.items.filter((x) => x.devolucion && x.aCaja && x.monto > 0),
+  ];
+  const personas = (mes.netos || []).filter((n) => n.neto > 0).reduce((a, n) => a + n.neto, 0);
+  return { total: lista.reduce((a, x) => a + x.monto, 0) + personas, lista };
+}
+
 function ritmoDelDia(cfg, mes, mesAct) {
   const hoy = hoyISO();
   const { fin } = rangoDelPeriodo(mesAct, cfg.diaCobro);
   const egresos = mes ? mes.egresos : 0;
   const ingresos = mes ? mes.ingresos : 0;
-  const libre = (cfg.saldoHoy || 0) - egresos + ingresos;
+  const libre = (cfg.saldoHoy || 0) - egresos + ingresos - porConfirmarDe(mes).total;
   const diasQuedan = Math.max(1, Math.round((new Date(fin + "T12:00:00") - new Date(hoy + "T12:00:00")) / 86400000) + 1);
   const gastadoHoy = (cfg.anotador || []).filter((g) => g.fecha === hoy && g.pagadoPor !== "otro"
       && (g.medio || "efectivo") === "efectivo" && !g.sinAnotar)
@@ -5949,17 +5966,22 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
   const mk = f.mk;
   const nombreMedio = (id) => { const m = medios.find((y) => y.id === id); return m ? (m.nombre || m.corto) : "Tarjeta"; };
   // Lo que entra
-  const entra = [
-    ...f.items.filter((x) => x.ingreso && x.monto > 0).map((x) => ({
+  const esConfirmar = (x) => x.devolucion || (!x.mv.recurrente && !x.mv.apartado);
+  const entraTodo = [
+    ...f.items.filter((x) => x.ingreso && x.monto > 0).map((x) => ({ conf: esConfirmar(x),
       k: x.mv.id, txt: x.mv.detalle, sub: x.mv.apartado ? "sale del sobre" : (x.mv.fecha ? `el ${ddmm(String(x.mv.fecha).slice(0, 10))}` : ""),
       monto: x.monto, marcar: actual && onAjustar ? () => onAjustar(mk, x.mv.id, 0, { usd: 0, pesos: -x.monto }) : null, boton: "Ya entró" })),
-    ...f.items.filter((x) => x.devolucion && x.aCaja && x.monto > 0).map((x) => ({
+    ...f.items.filter((x) => x.devolucion && x.aCaja && x.monto > 0).map((x) => ({ conf: true,
       k: x.devKey, txt: `Reintegro: ${x.mv.detalle}`, sub: `${nombreMedio(x.mv.medio)} · a tu cuenta`,
       monto: x.monto, marcar: actual && onAjustar ? () => onAjustar(mk, x.devKey, 0, { usd: 0, pesos: -x.monto }) : null, boton: "Ya entró" })),
-    ...(f.netos || []).filter((n) => n.neto > 0).map((n) => ({
+    ...(f.netos || []).filter((n) => n.neto > 0).map((n) => ({ conf: true,
       k: "per|" + n.persona, txt: `Te pasa ${n.persona}`, sub: "lo compartido",
       monto: n.neto, marcar: actual && onLiquidar ? () => onLiquidar(mk, n.persona, (n.liquidado || 0) + n.neto) : null, boton: "Me lo pasó" })),
   ];
+  // En el sueldo en curso, lo que no es seguro no cuenta hasta que lo marcás
+  const entra = actual ? entraTodo.filter((x) => !x.conf) : entraTodo;
+  const pendientes = actual ? entraTodo.filter((x) => x.conf) : [];
+  const totPend = pendientes.reduce((a, x) => a + x.monto, 0);
   // Lo que sale
   const tarjetas = medios.filter((m) => m.id !== "efectivo" && (f.porMedio[m.id] || 0) > 0).map((m) => {
     const c = ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === mk && (!actual || x.vto >= hoy)) || ciclosDe(m).find((x) => x.vto && periodoDe(x.vto) === mk);
@@ -5979,7 +6001,7 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
     k: "per|" + n.persona, txt: `Le pasás a ${n.persona}`, sub: "lo compartido", monto: -n.neto,
     marcar: actual && onLiquidar ? () => onLiquidar(mk, n.persona, (n.liquidado || 0) + n.neto) : null, boton: "Se lo pasé" }));
   const sale = [...tarjetas, ...efvo, ...personas];
-  const totEntra = f.ingresos, totSale = f.egresos;
+  const totEntra = f.ingresos - totPend, totSale = f.egresos;
   const resultado = Math.round(inicio + totEntra - totSale);
   const estim = actual ? 0 : estimadoDiaADia(f);
   const sumaE = entra.reduce((a, x) => a + x.monto, 0), sumaS = sale.reduce((a, x) => a + x.monto, 0);
@@ -6021,7 +6043,7 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
         <span style={{ fontSize: 15, fontWeight: 650 }}>{titulo}</span>
         <span className="num" style={{ fontSize: 15, fontWeight: 650, color: signo > 0 ? T.verde : T.tinta }}>{signo > 0 ? "+" : "−"}{plata(total)}</span>
       </div>
-      {actual && items.length > 0 && <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>Todavía no pasó. Cuando pase, marcalo.</div>}
+      {actual && items.length > 0 && <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>{signo > 0 ? "Seguro: el sueldo y los fijos. Cuando entre, marcalo." : "Todavía no pasó. Cuando pase, marcalo."}</div>}
       <div style={{ marginTop: 6 }}>
         {items.map((x) => fila(x, signo))}
         {Math.abs(otros) >= 1 && fila({ k: "otros" + signo, txt: "Otros ajustes", monto: Math.abs(otros) }, otros > 0 ? signo : -signo)}
@@ -6047,7 +6069,17 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
               : "Lo que te sobra del sueldo anterior."}
           </div>
         </div>
-        {bloque(actual ? "Falta entrar" : "Entra", totEntra, entra, 1, otrosE)}
+        {(!actual || entra.length > 0 || Math.abs(otrosE) >= 1) && bloque(actual ? "Falta entrar" : "Entra", totEntra, entra, 1, otrosE)}
+        {actual && pendientes.length > 0 && (
+          <div className="card" style={{ padding: "12px 15px 4px", marginTop: 12, borderStyle: "dashed" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+              <span style={{ fontSize: 15, fontWeight: 650 }}>A confirmar</span>
+              <span className="num" style={{ fontSize: 15, fontWeight: 650, color: T.suave }}>{plata(totPend)}</span>
+            </div>
+            <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>No lo cuento hasta que lo marques. Si no va a pasar, cambiale la fecha o borralo.</div>
+            <div style={{ marginTop: 6 }}>{pendientes.map((x) => fila(x, 1))}</div>
+          </div>
+        )}
         {bloque(actual ? "Falta salir" : "Sale", totSale, sale, -1, otrosS)}
         <div className="card" style={{ padding: "14px 15px", marginTop: 12, background: T.tinta, color: "#F2F5F0", borderColor: "transparent" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -6061,7 +6093,8 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
           )}
           {actual && (
             <div style={{ fontSize: 12.5, opacity: 0.85, marginTop: 4, lineHeight: 1.45 }}>
-              Marcar algo como pagado o cobrado no cambia este número: solo lo pasa a tu cuenta.
+              {totPend > 0 ? <>Si entra lo que falta confirmar: <b className="num">{plata(resultado + totPend)}</b>. </> : null}
+              Marcar algo pagado o seguro como hecho no cambia este número: solo lo pasa a tu cuenta.
             </div>
           )}
         </div>
@@ -6081,7 +6114,8 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
 
   const egresos = mes ? mes.egresos : 0;
   const ingresos = mes ? mes.ingresos : 0;
-  const libre = (cfg.saldoHoy || 0) - egresos + ingresos;
+  const aConfirmar = porConfirmarDe(mes).total;
+  const libre = (cfg.saldoHoy || 0) - egresos + ingresos - aConfirmar;
   const ritmo = ritmoDelDia(cfg, mes, mesAct);
   const { diasQuedan, porDia, gastadoHoy } = ritmo;
 
@@ -6231,6 +6265,10 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
             )}
             <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
               En la cuenta <b className="num">{corta(cfg.saldoHoy || 0)}</b></span>
+            {aConfirmar > 0 && (
+              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
+                + <b className="num">{corta(aConfirmar)}</b> si entra lo pendiente</span>
+            )}
             {mes && (
               <button onClick={() => setVerDesglose(true)}
                 style={{ fontSize: 13, padding: "6px 11px", borderRadius: 999, background: "rgba(255,255,255,.16)", color: "#FFFFFF", fontWeight: 620 }}>
@@ -7940,7 +7978,7 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
   // Reintegro del banco: % con tope (o un fijo en el tope), a la caja de ahorro o al resumen
   const [devPct, setDevPct] = useState(ini.devPct ? String(ini.devPct) : "");
   const [devTope, setDevTope] = useState(ini.devTope ? String(ini.devTope) : "");
-  const [devDestino, setDevDestino] = useState(ini.devDestino === "tarjeta" ? "tarjeta" : "caja");
+  const [devDestino, setDevDestino] = useState(ini.devDestino === "tarjeta" || ini.devDestino === "caja" ? ini.devDestino : "");
   const [devMes, setDevMes] = useState(ini.devMes || "");
   // Qué opción extra está abierta (una por vez) y si estás escribiendo con el teclado del iPhone
   const [abierto, setAbierto] = useState("");
@@ -7971,8 +8009,8 @@ function AltaGasto({ medios, inicial, personas = [], aprendido = {}, onGuardar, 
   const cuotasOk = esTarjeta ? cuotas : 1;
   const dPct = Math.min(100, +devPct || 0), dTope = +devTope || 0;
   const hayDev = !pagoOtro && (dPct > 0 || dTope > 0);
-  const destinoDev = esTarjeta ? devDestino : "caja";
-  const cuandoDev = devMes || (destinoDev === "caja" ? "mismo" : "siguiente");
+  const destinoDev = esTarjeta ? (devDestino || "tarjeta") : "caja";
+  const cuandoDev = devMes || "mismo";
   const montoDev = hayDev ? Math.round(dPct > 0 ? Math.min(n * dPct / 100, dTope > 0 ? dTope : Infinity) : dTope) : 0;
   const guardar = () => {
     if (n <= 0) return;
@@ -12888,7 +12926,7 @@ export default function App() {
           inicial={editando} medios={medios} personas={personas}
           movs={movs} cfg={cfgTC} tcRef={cfgTC.tc}
           disponible={filas[0] && filas[0].mk === mesDeHoy()
-            ? cfg.saldoHoy - (filas[0].egresos - filas[0].ingresos) : cfg.saldoHoy}
+            ? cfg.saldoHoy - (filas[0].egresos - filas[0].ingresos) - porConfirmarDe(filas[0]).total : cfg.saldoHoy}
           onGuardar={guardarMov} onBorrar={(id) => borrarVarios([id])} onCerrar={() => setEditando(null)}
         />
       )}
