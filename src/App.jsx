@@ -5875,7 +5875,8 @@ function ComoSale({ f, medios, mesAct, onVerGastos, filas = [], onPagarVarios, o
 
 // Con cuánto llegás a cada uno de los próximos sueldos
 function ProximosSueldos({ filas, verMk, mesAct, onElegir }) {
-  const fs = filas.slice(0, 6);
+  // El de hoy muestra lo mismo que "Libre para gastar": sin lo que falta confirmar
+  const fs = filas.slice(0, 6).map((x) => (x.mk === mesAct ? { ...x, saldo: x.saldo - porConfirmarDe(x).total } : x));
   if (fs.length < 2) return null;
   const max = Math.max(...fs.map((x) => Math.abs(x.saldo)), 1);
   const peor = fs.reduce((a, b) => (b.saldo < a.saldo ? b : a));
@@ -5887,7 +5888,7 @@ function ProximosSueldos({ filas, verMk, mesAct, onElegir }) {
   return (
     <div className="card" style={{ padding: "13px 15px 14px", marginTop: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 650 }}>Lo que te sobra en cada sueldo</div>
-      <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>Después de tu día a día estimado. Tocá uno para ver cuánto tenés para gastar.</div>
+      <div style={{ fontSize: 12, color: T.suave, marginTop: 2 }}>Ya descontado tu día a día estimado de cada sueldo. "Hoy" es tu libre para gastar hasta que cobrés. Tocá uno para verlo.</div>
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${fs.length}, minmax(0, 1fr))`, gap: 7, alignItems: "end",
                     height: 104, marginTop: 10 }}>
         {fs.map((x) => {
@@ -7461,6 +7462,7 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
         <ResumenSueldo f={fv} nav={navSueldo} cerrado={idxMes(fv.mk) < idxMes(mesAct)} diaCobro={cfg.diaCobro} medios={medios} cfg={cfg}
           inicio={todos[iVer - 1] && idxMes(todos[iVer - 1].mk) >= idxMes(mesAct) ? todos[iVer - 1].saldo : 0} />
       )}
+      <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
       {simple && (
         <>
           <Apartados lista={apartados} mesAct={mesAct} mk={fv ? fv.mk : mesAct} onAjustar={onAjustar} />
@@ -7477,7 +7479,6 @@ function Hoy({ cfg, setCfg, filas, medios, movs, onAbrirAjustes, onAjustar, onPa
         <>
           <ComoSale f={fv} medios={medios} mesAct={mesAct} onVerGastos={onVerGastos} filas={filas}
             onPagarVarios={onPagarVarios} onImportar={onAbrirImportar} onDesmarcar={onDesmarcar} />
-          <ProximosSueldos filas={filas} verMk={verMk} mesAct={mesAct} onElegir={elegirSueldo} />
         </>
       )}
       {verLista && (
