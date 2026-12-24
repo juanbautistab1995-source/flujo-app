@@ -6331,38 +6331,8 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
                 + <b className="num">{corta(aConfirmar)}</b> a confirmar (no lo cuento)</span>
             )}
           </div>
-          {verDesglose && mes && (
-            <DesgloseSueldo f={mes} inicio={cfg.saldoHoy || 0} actual medios={medios} cfg={cfg} fin={fin}
-              onAjustar={onAjustar} onPagarVarios={onPagarVarios} onLiquidar={onLiquidar} onCerrar={() => setVerDesglose(false)} />
-          )}
 
           <div style={{ marginTop: 10 }}>
-            <ReglaSueldo ini={ini} fin={fin} hoy={hoy} marcas={marcas} />
-          </div>
-
-          {porDia > 0 && (
-            <div style={{ marginTop: 6 }}>
-              <div className="ritmo">
-                <i style={{ width: `${Math.max(2, Math.min(100, (gastadoHoy / porDia) * 100))}%`,
-                     background: gastadoHoy > porDia ? "#E88B72" : "#7FD6A8" }} />
-              </div>
-              {gastadoHoy > porDia ? (
-                <div style={{ fontSize: 13, color: "#FBE3DC", marginTop: 8, padding: "9px 11px", borderRadius: 12,
-                              background: "rgba(232,139,114,.22)", lineHeight: 1.45 }}>
-                  <b>Te pasaste {plata(ritmo.pasado)} del día.</b> Hoy gastaste {plata(gastadoHoy)} de la cuenta y
-                  tenías {plata(porDia)}.{diasQuedan > 1 ? ` Para llegar al ${ddmm(fin)}, desde mañana tenés ${plata(ritmo.manana)} por día.` : ""}
-                </div>
-              ) : (
-              <div style={{ fontSize: 12, color: suave, marginTop: 6 }}>
-                {gastadoHoy > 0
-                    ? `Hoy gastaste ${plata(gastadoHoy)} de la cuenta · te quedan ${plata(porDia - gastadoHoy)} para hoy`
-                    : `Hoy todavía no gastaste de la cuenta`}
-              </div>
-              )}
-            </div>
-          )}
-
-          <div style={{ marginTop: 12 }}>
             {fila("pagar", "Falta pagar", plata(-egresos), pagos.length > 0)}
             {abierto === "pagar" && pagos.map((p) => (
               <div key={p.id} style={{ padding: "4px 0 8px 12px" }}>
@@ -6396,6 +6366,37 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
               </div>
             )}
           </div>
+
+          {verDesglose && mes && (
+            <DesgloseSueldo f={mes} inicio={cfg.saldoHoy || 0} actual medios={medios} cfg={cfg} fin={fin}
+              onAjustar={onAjustar} onPagarVarios={onPagarVarios} onLiquidar={onLiquidar} onCerrar={() => setVerDesglose(false)} />
+          )}
+
+          <div style={{ marginTop: 10 }}>
+            <ReglaSueldo ini={ini} fin={fin} hoy={hoy} marcas={marcas} />
+          </div>
+
+          {porDia > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <div className="ritmo">
+                <i style={{ width: `${Math.max(2, Math.min(100, (gastadoHoy / porDia) * 100))}%`,
+                     background: gastadoHoy > porDia ? "#E88B72" : "#7FD6A8" }} />
+              </div>
+              {gastadoHoy > porDia ? (
+                <div style={{ fontSize: 13, color: "#FBE3DC", marginTop: 8, padding: "9px 11px", borderRadius: 12,
+                              background: "rgba(232,139,114,.22)", lineHeight: 1.45 }}>
+                  <b>Te pasaste {plata(ritmo.pasado)} del día.</b> Hoy gastaste {plata(gastadoHoy)} de la cuenta y
+                  tenías {plata(porDia)}.{diasQuedan > 1 ? ` Para llegar al ${ddmm(fin)}, desde mañana tenés ${plata(ritmo.manana)} por día.` : ""}
+                </div>
+              ) : (
+              <div style={{ fontSize: 12, color: suave, marginTop: 6 }}>
+                {gastadoHoy > 0
+                    ? `Hoy gastaste ${plata(gastadoHoy)} de la cuenta · te quedan ${plata(porDia - gastadoHoy)} para hoy`
+                    : `Hoy todavía no gastaste de la cuenta`}
+              </div>
+              )}
+            </div>
+          )}
 
           <button onClick={onVerGastos}
             style={{ display: "block", width: "100%", textAlign: "left", marginTop: 4, padding: "10px 0 2px",
