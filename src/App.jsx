@@ -5970,10 +5970,14 @@ function ListaSueldos({ todos, mesAct, verMk, diaCobro, onElegir, onCerrar }) {
 // Si te pasás, el exceso sale de los días que quedan: "mañana" es lo que te queda por día desde mañana.
 // Lo que todavía no entró y no es seguro (una venta, un reintegro, lo que te pasa alguien):
 // no cuenta para lo que podés gastar hasta que lo marcás. El sueldo y los fijos sí cuentan.
+// Lo que viene del trabajo (sueldo, aguinaldo, bono) es seguro aunque no sea fijo
+const ES_COBRO_SEGURO = /sueldo|aguinaldo|\bsac\b|bono|haberes/i;
+
 function porConfirmarDe(mes) {
   if (!mes) return { total: 0, lista: [] };
   const lista = [
-    ...mes.items.filter((x) => x.ingreso && x.monto > 0 && !x.mv.recurrente && !x.mv.apartado && !x.devolucion),
+    ...mes.items.filter((x) => x.ingreso && x.monto > 0 && !x.mv.recurrente && !x.mv.apartado && !x.devolucion
+      && !ES_COBRO_SEGURO.test(x.mv.detalle || "")),
     ...mes.items.filter((x) => x.devolucion && x.aCaja && x.monto > 0),
   ];
   const personas = (mes.netos || []).filter((n) => n.neto > 0).reduce((a, n) => a + n.neto, 0);
@@ -6004,7 +6008,7 @@ function DesgloseSueldo({ f, inicio, actual, medios, cfg, fin, onAjustar, onPaga
   const mk = f.mk;
   const nombreMedio = (id) => { const m = medios.find((y) => y.id === id); return m ? (m.nombre || m.corto) : "Tarjeta"; };
   // Lo que entra
-  const esConfirmar = (x) => x.devolucion || (!x.mv.recurrente && !x.mv.apartado);
+  const esConfirmar = (x) => x.devolucion || (!x.mv.recurrente && !x.mv.apartado && !ES_COBRO_SEGURO.test(x.mv.detalle || ""));
   const entraTodo = [
     ...f.items.filter((x) => x.ingreso && x.monto > 0).map((x) => ({ conf: esConfirmar(x),
       k: x.mv.id, txt: x.mv.detalle, sub: x.mv.apartado ? "sale del sobre" : (x.mv.fecha ? `el ${ddmm(String(x.mv.fecha).slice(0, 10))}` : ""),
