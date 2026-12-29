@@ -6300,76 +6300,95 @@ function PanelSueldo({ cfg, setCfg, mes, mesAct, medios, movs, onVerGastos, nav,
             Es lo real: tu cuenta{cfg.ultimoAjuste ? ` (ajustada el ${ddmm(cfg.ultimoAjuste)})` : ""} menos lo que anotaste después.
           </div>
 
-          <button onClick={() => mes && setVerDesglose(true)}
-            style={{ display: "block", width: "100%", textAlign: "left", marginTop: 12, padding: "11px 13px", borderRadius: 14,
-                     background: "rgba(255,255,255,.08)", color: "#EAF0EC" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5 }}>
-              <span>Falta pagar en este sueldo</span>
-              <span className="num">−{plata(Math.max(0, (cfg.saldoHoy || 0) - libre))}</span>
-            </div>
-            {(cfg.saldoHoy || 0) - libre < 0 && (
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, marginTop: 3 }}>
-                <span>Entra seguro</span>
-                <span className="num">+{plata(libre - (cfg.saldoHoy || 0))}</span>
+          {mes && (() => {
+            // Cuentas claras: cada total es la suma de lo que se lista abajo
+            const conf = new Set(porConfirmarDe(mes).lista.map((x) => x.mv.detalle));
+            const cobSeg = cobros.filter(([n]) => !conf.has(n) && !n.startsWith("Te pasa ") && !n.startsWith("Reintegro: "));
+            const cobConf = cobros.filter((c) => !cobSeg.includes(c));
+            const pagosL = pagos.map((p) => (p.detalle ? { ...p, monto: p.detalle.reduce((s, d) => s + d[1], 0) } : p))
+              .filter((p) => p.monto > 0.5);
+            const sum = (xs, f) => xs.reduce((s, x) => s + f(x), 0);
+            const tCob = sum(cobSeg, (c) => c[1]), tConf = sum(cobConf, (c) => c[1]), tPag = sum(pagosL, (p) => p.monto);
+            const sob = mes.items.filter((x) => x.mv.apartado && x.monto > 0 && !x.saldado);
+            const tSob = sum(sob, (x) => (x.ingreso ? x.monto : -x.monto));
+            const resto = Math.round(libre - ((cfg.saldoHoy || 0) + tCob - tPag + tSob));
+            const linea = (k, signo, n, v, abre) => (
+              <button key={k} onClick={() => abre && setAbierto(abierto === k ? null : k)}
+                style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "baseline", gap: 8,
+                         padding: "9px 0", borderTop: "1px solid rgba(234,240,236,.12)", textAlign: "left" }}>
+                <span style={{ fontSize: 14, color: "#EAF0EC" }}>
+                  <span className="num" style={{ display: "inline-block", width: 16, color: suave }}>{signo}</span>{n}
+                  {abre ? <span style={{ color: suave }}>{abierto === k ? " ▾" : " ▸"}</span> : null}
+                </span>
+                <span className="num" style={{ fontSize: 14.5, color: "#EAF0EC", fontWeight: 600 }}>{plata(Math.abs(v))}</span>
+              </button>
+            );
+            const item = (key, n, v, fn, txt, sub) => (
+              <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, padding: "3px 0 7px 16px", color: "#EAF0EC" }}>
+                <span style={{ flex: 1, minWidth: 0 }}>{n}{sub ? <span style={{ display: "block", fontSize: 11.5, color: suave }}>{sub}</span> : null}</span>
+                <span className="num">{plata(v)}</span>{marca(fn, txt)}
               </div>
-            )}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: 7, paddingTop: 7,
-                          borderTop: "1px solid rgba(255,255,255,.14)" }}>
-              <span style={{ fontSize: 14.5, fontWeight: 650, color: "#FFFFFF" }}>Libre para gastar hasta el {ddmm(fin)}</span>
-              <span className="num" style={{ fontSize: 20, fontWeight: 700, color: libre < 0 ? "#F0A896" : "#9BE3BE" }}>{plata(libre)}</span>
-            </div>
-            <div style={{ fontSize: 12, color: suave, marginTop: 4 }}>Es lo planeado: si pagás todo lo que falta. Tocá para ver qué es ›</div>
-          </button>
-
-          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 8 }}>
-            {libre < 0 && (
-              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(240,168,150,.18)", color: "#F6C3B6" }}>
-                Te faltan <b className="num">{corta(-libre)}</b> para llegar al {ddmm(fin)}</span>
-            )}
-            {porDia > 0 && (
-              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
-                <b className="num">{plata(porDia)}</b> por día</span>
-            )}
-            {aConfirmar > 0 && (
-              <span style={{ fontSize: 13, padding: "6px 10px", borderRadius: 999, background: "rgba(255,255,255,.09)", color: "#EAF0EC" }}>
-                + <b className="num">{corta(aConfirmar)}</b> a confirmar (no lo cuento)</span>
-            )}
-          </div>
-
-          <div style={{ marginTop: 10 }}>
-            {fila("pagar", "Falta pagar", plata(-egresos), pagos.length > 0)}
-            {abierto === "pagar" && pagos.map((p) => (
-              <div key={p.id} style={{ padding: "4px 0 8px 12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13 }}>
-                  <span style={{ color: "#EAF0EC", flex: 1, minWidth: 0 }}>{p.fecha ? ddmm(p.fecha) + " · " : ""}{p.nombre}</span>
-                  <span className="num" style={{ color: "#EAF0EC" }}>{plata(p.monto)}</span>
-                  {marca(p.marcar, "Pagada")}
-                </div>
-                {p.detalle && p.detalle.map(([n, v, fn, txt], i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
-                                        fontSize: 12.5, color: suave, marginTop: 5, paddingLeft: 10 }}>
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n}</span>
-                    <span className="num">{plata(v)}</span>
-                    {marca(fn, txt)}
+            );
+            return (
+              <div style={{ marginTop: 12, padding: "2px 13px 8px", borderRadius: 14, background: "rgba(255,255,255,.06)" }}>
+                <div style={{ fontSize: 12.5, color: suave, padding: "8px 0 6px" }}>Cómo llegás al {ddmm(fin)}</div>
+                {linea("cobrar", "+", "Te falta cobrar", tCob, cobSeg.length > 0)}
+                {abierto === "cobrar" && cobSeg.map(([n, v, fn, txt], i) => item("c" + i, n, v, fn, txt))}
+                {linea("pagar", "−", "Te falta pagar", tPag, pagosL.length > 0)}
+                {abierto === "pagar" && pagosL.map((p) => (
+                  <div key={p.id}>
+                    {item(p.id, (p.fecha ? ddmm(p.fecha) + " · " : "") + p.nombre, p.monto, p.marcar, "Pagada")}
+                    {p.detalle && p.detalle.map(([n, v, fn, txt], i) => (
+                      <div key={i} style={{ paddingLeft: 12 }}>{item(p.id + i, n, v, fn, txt)}</div>
+                    ))}
                   </div>
                 ))}
+                {Math.abs(tSob) >= 1 && linea("sobre", tSob < 0 ? "−" : "+", tSob < 0 ? "Pasás a tus sobres (neto)" : "Sacás de tus sobres (neto)", tSob, true)}
+                {abierto === "sobre" && (
+                  <>
+                    {sob.map((x, i) => item("s" + i, (x.ingreso ? "Sacás del sobre: " : "Al sobre: ") + (x.mv.apartadoNombre || x.mv.detalle),
+                      x.monto, null, null, x.mv.fecha ? "el " + ddmm(String(x.mv.fecha).slice(0, 10)) : null))}
+                    <div style={{ fontSize: 11.5, color: suave, padding: "0 0 8px 16px" }}>Se marcan en "Apartado", más abajo.</div>
+                  </>
+                )}
+                {Math.abs(resto) >= 1 && linea("resto", resto < 0 ? "−" : "+", "Otros ajustes", resto, false)}
+                <button onClick={() => setVerDesglose(true)}
+                  style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "baseline", gap: 8,
+                           padding: "10px 0 4px", borderTop: "1.5px solid rgba(234,240,236,.4)", textAlign: "left" }}>
+                  <span style={{ fontSize: 15, fontWeight: 650, color: "#FFFFFF" }}>
+                    <span className="num" style={{ display: "inline-block", width: 16 }}>=</span>Libre para gastar
+                  </span>
+                  <span className="num" style={{ fontSize: 22, fontWeight: 700, color: libre < 0 ? "#F0A896" : "#9BE3BE" }}>{plata(libre)}</span>
+                </button>
+                <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 6 }}>
+                  {porDia > 0 && (
+                    <span style={{ fontSize: 12.5, padding: "5px 10px", borderRadius: 999, background: "rgba(143,211,176,.18)", color: "#BFE8D2" }}>
+                      <b className="num">{plata(porDia)}</b> por día</span>
+                  )}
+                  {libre < 0 && (
+                    <span style={{ fontSize: 12.5, padding: "5px 10px", borderRadius: 999, background: "rgba(240,168,150,.18)", color: "#F6C3B6" }}>
+                      Te faltan <b className="num">{corta(-libre)}</b> para llegar</span>
+                  )}
+                </div>
+                {tConf > 0 && (
+                  <>
+                    <button onClick={() => setAbierto(abierto === "conf" ? null : "conf")}
+                      style={{ display: "flex", width: "100%", justifyContent: "space-between", padding: "10px 0 4px", textAlign: "left",
+                               fontSize: 13, color: suave }}>
+                      <span>Si entra lo que no es seguro {abierto === "conf" ? "▾" : "▸"} (no lo cuento)</span>
+                      <span className="num">+{plata(tConf)}</span>
+                    </button>
+                    {abierto === "conf" && cobConf.map(([n, v, fn, txt], i) => item("f" + i, n, v, fn, txt))}
+                  </>
+                )}
+                {(abierto === "pagar" || abierto === "cobrar" || abierto === "conf") && (
+                  <div style={{ fontSize: 11.5, color: suave, padding: "4px 0 2px", lineHeight: 1.45 }}>
+                    Al marcar algo se mueve "Hoy tenés" una sola vez y sale de la lista. El libre no cambia. Se puede deshacer.
+                  </div>
+                )}
               </div>
-            ))}
-            {fila("cobrar", "Falta cobrar", plata(ingresos), cobros.length > 0)}
-            {abierto === "cobrar" && cobros.map(([n, v, fn, txt], i) => (
-              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13,
-                                    padding: "4px 0 6px 12px", color: "#EAF0EC" }}>
-                <span style={{ flex: 1, minWidth: 0 }}>{n}</span><span className="num">{plata(v)}</span>
-                {marca(fn, txt)}
-              </div>
-            ))}
-            {(abierto === "pagar" || abierto === "cobrar") && (
-              <div style={{ fontSize: 11.5, color: suave, padding: "2px 0 8px 12px", lineHeight: 1.45 }}>
-                Al marcarlo se mueve tu saldo de hoy una sola vez (pagado baja, cobrado sube) y deja de figurar acá.
-                Con cuánto llegás no cambia. Se puede deshacer.
-              </div>
-            )}
-          </div>
+            );
+          })()}
 
           {verDesglose && mes && (
             <DesgloseSueldo f={mes} inicio={cfg.saldoHoy || 0} actual medios={medios} cfg={cfg} fin={fin}
